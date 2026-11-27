@@ -103,7 +103,7 @@ BOOT -> DISCOVER -> SPECIFY -> PLAN -> EXECUTE -> VERIFY
 1. 說明實際完成的結果。
 2. 列出修改檔案及關鍵決策。
 3. 列出執行過的驗證命令、通過/失敗結果與未執行原因。
-4. 更新 `progress.md`：任務狀態、驗證證據、測試表、實驗/缺陷/風險/決策。
+4. 更新 `progress.md` 的狀態（任務、測試表、缺陷/風險/決策），過程與驗證證據寫進 `docs/progress-log/`（寫法見該目錄的 README），實驗列加在 `docs/EXPERIMENTS.md`。
 5. 顯示剩餘風險與下一個最小任務。
 6. 不把未驗證工作宣稱為完成。
 
