@@ -334,11 +334,18 @@ def candidates(name):
                             yield p + "!" + i.filename, z.read(i)
         except (OSError, zipfile.BadZipFile):
             continue
+# headers and layer names match in any letter case and spacing (EXP-044
+# seismic: the task text spelled the register's columns `document, clause`,
+# the template `DOCUMENT, CLAUSE`, and three fix rounds went back and forth)
+def norm(h):
+    return re.sub(r"\s+", " ", str(h)).strip().lower()
 def header(rows, want=None):
     rows = [[str(c).strip() for c in r if c is not None and str(c).strip()]
             for r in rows]
     if want:  # the deliverable row holding most of the template's headers
-        best = max(rows, key=lambda r: len(set(r) & set(want)), default=[])
+        wanted = {norm(h) for h in want}
+        best = max(rows, key=lambda r: len({norm(h) for h in r} & wanted),
+                   default=[])
         return best
     for r in rows:
         if len(r) >= 2:
@@ -369,7 +376,11 @@ def layers(data, used):
             in_layer = False
         elif code == "8" and used:
             found.add(value)
-    return found - {"0", "Defpoints"} if not used else found
+    found = {norm(n): n for n in found}  # matched by norm(), shown as written
+    if not used:
+        found.pop("0", None)
+        found.pop("defpoints", None)
+    return found
 def keys(t, d, path, out, depth=0):
     if isinstance(t, dict):
         if not isinstance(d, dict):
@@ -397,11 +408,12 @@ def compare(tp, data_t, data_d):
         return ["lacks keys " + ", ".join(out[:15])] if out else []
     if ext == ".csv":
         th = header(list(csv.reader(io.StringIO(data_t.decode("utf-8-sig", "replace"))))[:10])
-        dh = header(list(csv.reader(io.StringIO(data_d.decode("utf-8-sig", "replace"))))[:10], th)
-        miss = [h for h in th if h not in dh]
+        dh = {norm(h) for h in header(list(csv.reader(io.StringIO(data_d.decode("utf-8-sig", "replace"))))[:10], th)}
+        miss = [h for h in th if norm(h) not in dh]
         return ["header lacks " + ", ".join(miss[:15])] if miss else []
     if ext == ".dxf":
-        miss = sorted(layers(data_t, False) - layers(data_d, True))
+        want, got = layers(data_t, False), layers(data_d, True)
+        miss = sorted(want[k] for k in want if k not in got)
         return ["lacks layers " + ", ".join(miss[:15])] if miss else []
     # sheet names match in any letter case (EXP-039 foundation-strategy
     # scored with `Constraint Register` for `CONSTRAINT REGISTER`); a
@@ -417,11 +429,13 @@ def compare(tp, data_t, data_d):
         got = ds.get(s.lower())
         if got is None or rows is None:
             continue
-        th = header(rows)
-        dh = header(got, th)
+        th = [norm(h) for h in header(rows)]
+        names = dict(zip(th, header(rows)))
+        dh = [norm(h) for h in header(got, header(rows))]
         miss = [h for h in th if h not in dh]
         if miss:
-            out.append("sheet %s header lacks %s" % (s, ", ".join(miss[:12])))
+            out.append("sheet %s header lacks %s"
+                       % (s, ", ".join(names[h] for h in miss[:12])))
         else:
             common = [h for h in dh if h in th]
             if common != [h for h in th if h in common]:
@@ -609,8 +623,23 @@ CHECK_EXC = re.compile(
     r"|closed file|unsupported operand|has no attribute|not subscriptable"
     r"|is not iterable|is not callable|index out of range"
     r"|referenced before assignment|positional argument|can only concatenate"
-    r"|not supported between instances|string indices must be|NoneType",
+    r"|not supported between instances|string indices must be|NoneType"
+    # EXP-043 eor: "openpyxl does not support b'.xmlpk…' file format" (the
+    # script handed a zip member's bytes to openpyxl as a path)
+    r"|does not support .{0,120}file format|invalid literal for"
+    r"|could not convert|is not a zip file",
 )
+
+
+def gap_key(line):
+  """Returns `line` with bytes literals, hex escapes and numbers blanked.
+
+  EXP-043 eor: the same check error came back with different bytes each
+  round, so it never read as unchanged; `CHECK_EXC` lines are compared by
+  this key (other gap lines stay exact, so `found 0` and `found 3` differ).
+  """
+  line = re.sub(r"b'[^']*'|b\"[^\"]*\"", "b''", line.strip())
+  return re.sub(r"\\x[0-9a-fA-F]{2}|0x[0-9a-fA-F]+|\d+(?:\.\d+)?", "#", line)
 GATE_EXC_REPAIR = (
     "After a fix round these FAIL lines from your script came back word for"
     " word, and each reads like a Python error raised inside the check"
@@ -1817,9 +1846,10 @@ async def solve(session):
           verdict, crash = await gate_run(session, check_script)
       # one repair turn for FAIL lines that read like the script's own error
       # and that a fix round left unchanged
+      sent_keys = {gap_key(g) for g in sends}
       odd = [
           ln.strip() for ln in (verdict or "").splitlines()
-          if ln.strip() in sends and CHECK_EXC.search(ln)
+          if CHECK_EXC.search(ln) and gap_key(ln) in sent_keys
       ] if verdict != "PASS" else []
       if (
           odd and gating is not None and not exc_fixed

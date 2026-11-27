@@ -161,6 +161,8 @@ class MockModel(BaseHTTPRequestHandler):
         MockModel.flags["saw_stop_repair"] = True
       if "reads like a Python error" in last and "already closed" in last:
         MockModel.flags["saw_exc_repair"] = True
+      if "reads like a Python error" in last and "file format" in last:
+        MockModel.flags["saw_bytes_repair"] = True
       if case == "gate_fallback":  # prose instead of a script
         return {"role": "assistant", "content": "I could not write a script"}
       if case == "gate_fence":  # the script itself checks for a fence
@@ -778,9 +780,11 @@ def templates_unit():
     w("templates/plan_template.dxf",
       "  0\nSECTION\n  2\nTABLES\n" + dxf(["0", "CHORD", "COLLECTOR"]))
     w("50_cost/Estimate_Template.csv", "a,b\n")  # no deliverable by its name
-    w("output/schedule.csv", "circuit,from,to,size\nC1,A,B,4\n")  # matches
+    # matches in any letter case and spacing (EXP-044: `document` against
+    # the template's `DOCUMENT`)
+    w("output/schedule.csv", "Circuit,FROM,to,  size\nC1,A,B,4\n")
     w("output/plan.dxf", "  0\nSECTION\n  2\nTABLES\n"
-      + dxf(["0", "CHORD"], used=["COLLECTOR"]))  # layer used, not listed
+      + dxf(["0", "chord"], used=["COLLECTOR"]))  # layer used, not listed
     with zipfile.ZipFile(os.path.join(task, "output/submission.zip"), "w") as z:
       z.writestr("design_record.json", json.dumps(
           {"seismic_basis": {"sds": 1.0}, "piers": [{"id": "P1"}]}))
@@ -792,7 +796,7 @@ def templates_unit():
       import openpyxl
       for rel, head in (("templates/calc_TEMPLATE.xlsx",
                          ["id", "load", "capacity"]),
-                        ("output/calc.xlsx", ["id", "capacity", "load"])):
+                        ("output/calc.xlsx", ["ID", "capacity", "Load"])):
         wb = openpyxl.Workbook()
         wb.active.title = "Calc" if rel.startswith("templates") else "CALC"
         wb.active.append(["Calculation package"])  # a title row first
@@ -1227,6 +1231,22 @@ async def main():
                     " error; asking for a fix", "gate: fixed script ready",
                     "verdict: PASS"),
         log_not_in=("phase: fix 2", "phase: verify"), name="gate_exc")
+
+  # gate_exc_bytes: the script's own error comes back with different bytes
+  # in it (EXP-043 eor); blanking them, it reads as unchanged and the gate
+  # repairs the script
+  ev, _ = await run_case(
+      "gate_exc_bytes", {"MOCK_CASE": "clean"},
+      {"gate_outs": ["FAIL C1: openpyxl does not support b'.xmlpk\\x05\\x12'"
+                     " file format, please check you can open it",
+                     "FAIL C1: openpyxl does not support b'.xmlpk\\x05\\xe7'"
+                     " file format, please check you can open it",
+                     "PASS scripted-ok"]},
+  )
+  assert MockModel.flags.get("saw_bytes_repair"), "gate_exc_bytes: no repair"
+  check(ev, log_in=("phase: fix 1", "read like the script's own error",
+                    "gate: fixed script ready", "verdict: PASS"),
+        log_not_in=("phase: fix 2",), name="gate_exc_bytes")
 
   # gate_exc_new: the same kind of line seen for the first time is a gap for
   # the worker (EXP-041 lv-cable-sizing: the fix round cleared it)
