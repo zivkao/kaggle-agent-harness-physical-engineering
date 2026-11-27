@@ -495,6 +495,304 @@ UNCHANGED_NOTE = (
 )
 # P3 mechanical acceptance check: where the gate script runs in the task
 # container, and how much of its output reaches the worker as gaps.
+# P4: a format helper written into the task container before the work phase,
+# for the worker and the gate (log (72)). EXP-039..044: three IFC tasks could
+# not build a valid spatial structure, wind's worker drew a DXF from
+# `ezdxf.new()` with every entity on layer 0 while the template held seven
+# layers, and seismic's DXF did not parse. `inspect` shows a file as a
+# program reads it; `start` begins a deliverable from the task's template.
+FORMATS_PATH = "/tmp/ple_formats.py"
+FORMATS_TOOL = r'''
+"""Shows files as programs read them; starts deliverables from templates.
+
+  python3 /tmp/ple_formats.py inspect FILE...       what each file holds
+  python3 /tmp/ple_formats.py start TEMPLATE OUT    begin OUT from TEMPLATE
+"""
+import io, json, os, re, shutil, sys, tempfile, zipfile
+from collections import Counter
+
+def show(label, items, cap=25):
+    items = list(items)
+    more = " ... (+%d more)" % (len(items) - cap) if len(items) > cap else ""
+    print("  %s: %s%s" % (label, ", ".join(items[:cap]) or "none", more))
+
+def dxf_scan(data):
+    lines = data.decode("utf-8", "replace").splitlines()
+    defined, used, in_layer = [], Counter(), False
+    for code, value in zip(lines[0::2], lines[1::2]):
+        code, value = code.strip(), value.strip()
+        if code == "0":
+            in_layer = value == "LAYER"
+        elif code == "2" and in_layer:
+            defined.append(value)
+            in_layer = False
+        elif code == "8":
+            used[value] += 1
+    return defined, used
+
+def inspect_dxf(path, data):
+    try:
+        import ezdxf
+    except ImportError:
+        ezdxf = None
+    if ezdxf is not None:
+        try:
+            doc = ezdxf.readfile(path)
+        except Exception as exc:
+            print("  DOES NOT OPEN with ezdxf %s: %s: %s"
+                  % (ezdxf.__version__, type(exc).__name__, str(exc)[:200]))
+        else:
+            msp = list(doc.modelspace())
+            print("  opens with ezdxf %s (DXF %s), %d modelspace entities"
+                  % (ezdxf.__version__, doc.dxfversion, len(msp)))
+            show("layers defined", sorted(l.dxf.name for l in doc.layers))
+            show("entities by layer", ("%s=%d" % kv for kv in
+                 sorted(Counter(e.dxf.layer for e in msp).items())))
+            show("entity types", ("%s=%d" % kv for kv in
+                 Counter(e.dxftype() for e in msp).most_common()))
+            return
+    else:
+        print("  (no ezdxf here: read as text)")
+    defined, used = dxf_scan(data)
+    show("layers defined", defined)
+    show("entities by layer", ("%s=%d" % kv for kv in sorted(used.items())))
+
+def split_args(s):
+    out, depth, cur, in_str = [], 0, [], False
+    for ch in s:
+        if ch == "'":
+            in_str = not in_str
+        elif not in_str:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                out.append("".join(cur).strip())
+                cur = []
+                continue
+        cur.append(ch)
+    out.append("".join(cur).strip())
+    return out
+
+def refs(field):
+    return [int(n) for n in re.findall(r"#(\d+)", field)]
+
+def inspect_ifc(path, data):
+    text = data.decode("utf-8", "replace")
+    schema = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", text)
+    print("  schema: %s" % (schema.group(1) if schema else "not stated"))
+    body = re.split(r"\bDATA\s*;", text, 1)[-1]
+    body = re.split(r"\bENDSEC\s*;", body, 1)[0]
+    # each statement runs from its `#n=` to the next one, so one missing `;`
+    # (EXP-042 data-center: 120 of them, graded IFC_INVALID) is reported
+    # instead of hiding the rest of the file
+    starts = list(re.finditer(r"(?m)(?:^|(?<=;))\s*#(\d+)\s*=\s*([A-Za-z0-9_]+)\s*\(",
+                              body))
+    ents, open_end, empty = {}, [], []
+    for i, m in enumerate(starts):
+        end = starts[i + 1].start() if i + 1 < len(starts) else len(body)
+        stmt = body[m.end():end].strip()
+        if not stmt.endswith(";"):
+            open_end.append(int(m.group(1)))
+        args = stmt.rstrip(";").rstrip()
+        args = args[:-1] if args.endswith(")") else args
+        ents[int(m.group(1))] = (m.group(2).upper(), args)
+        if args.strip() and "" in split_args(args):
+            empty.append(int(m.group(1)))
+    print("  %d entities" % len(ents))
+    if not ents:
+        print("  NO DATA entities found (not a STEP physical file?)")
+        return
+    if open_end:
+        show("SYNTAX: statements not ending in ';'", ("#%d" % n for n in open_end), cap=10)
+    if empty:
+        show("SYNTAX: empty argument (',,'; write $ for unset)",
+             ("#%d" % n for n in empty), cap=10)
+    lists = {"IFCRELAGGREGATES": (5, "RelatedObjects"),
+             "IFCRELNESTS": (5, "RelatedObjects"),
+             "IFCRELCONTAINEDINSPATIALSTRUCTURE": (4, "RelatedElements"),
+             "IFCRELDEFINESBYPROPERTIES": (4, "RelatedObjects"),
+             "IFCRELASSOCIATESMATERIAL": (4, "RelatedObjects"),
+             "IFCPROPERTYSET": (4, "HasProperties")}
+    not_list = []
+    for n, (k, a) in ents.items():
+        if k in lists:
+            f = split_args(a)
+            at, field = lists[k]
+            if len(f) > at and not f[at].startswith("("):
+                not_list.append("%s #%d %s" % (k, n, field))
+    if not_list:
+        show("SCHEMA: must be a list (...)", not_list, cap=10)
+    kinds = Counter(k for k, _ in ents.values())
+    show("by class", ("%s=%d" % kv for kv in kinds.most_common(30)), cap=30)
+    missing = sorted({r for _, a in ents.values() for r in refs(a)} - set(ents))
+    if missing:
+        show("UNDEFINED references", ("#%d" % r for r in missing), cap=10)
+    for n, (k, a) in ents.items():
+        if k == "IFCUNITASSIGNMENT":
+            units = []
+            for r in refs(a):
+                kind, args = ents.get(r, ("?", ""))
+                f = split_args(args)
+                if kind == "IFCSIUNIT" and len(f) >= 4:
+                    units.append("%s=%s%s" % (f[1].strip("."),
+                                 "" if f[2] == "$" else f[2].strip(".") + " ",
+                                 f[3].strip(".")))
+                elif kind == "IFCCONVERSIONBASEDUNIT" and len(f) >= 3:
+                    units.append("%s=%s" % (f[1].strip("."), f[2]))
+            show("units", units)
+    def name(n):
+        kind, args = ents.get(n, ("?", ""))
+        f = split_args(args)
+        label = f[2] if len(f) > 2 and f[2] != "$" else ""
+        return "%s #%d %s" % (kind, n, label)
+    children, contained = {}, {}
+    for n, (k, a) in ents.items():
+        f = split_args(a)
+        if k == "IFCRELAGGREGATES" and len(f) >= 6:
+            for p in refs(f[4]):
+                children.setdefault(p, []).extend(refs(f[5]))
+        elif k == "IFCRELCONTAINEDINSPATIALSTRUCTURE" and len(f) >= 6:
+            for p in refs(f[5]):
+                contained.setdefault(p, []).extend(refs(f[4]))
+    roots = [n for n, (k, _) in ents.items() if k == "IFCPROJECT"]
+    if not roots:
+        print("  NO IfcProject")
+    print("  spatial tree (IfcRelAggregates; elements via"
+          " IfcRelContainedInSpatialStructure):")
+    seen = set()
+    def walk(n, depth):
+        if n in seen or depth > 6:
+            return
+        seen.add(n)
+        held = Counter(ents.get(e, ("?",))[0] for e in contained.get(n, []))
+        tail = ("  holds " + ", ".join("%s=%d" % kv for kv in held.most_common(8))
+                if held else "")
+        print("    " + "  " * depth + name(n) + tail)
+        for c in children.get(n, [])[:40]:
+            walk(c, depth + 1)
+    for r in roots:
+        walk(r, 0)
+    loose = [n for n, (k, _) in ents.items()
+             if k in ("IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCSPACE")
+             and n not in seen]
+    if loose:
+        show("NOT IN THE TREE", (name(n) for n in loose), cap=10)
+
+def inspect_xlsx(path, data):
+    try:
+        import openpyxl
+    except ImportError:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            xml = z.read("xl/workbook.xml").decode("utf-8", "replace")
+        show("sheets (no openpyxl here)",
+             re.findall(r'<sheet\b[^>]*\bname="([^"]+)"', xml))
+        return
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    vals = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    for ws in wb.worksheets:
+        formulas = sum(1 for row in ws.iter_rows() for c in row
+                       if isinstance(c.value, str) and c.value.startswith("="))
+        errors = sum(1 for row in vals[ws.title].iter_rows() for c in row
+                     if isinstance(c.value, str) and c.value.startswith("#")
+                     and c.value.rstrip("!?0/A").upper() in
+                     ("#REF", "#DIV", "#VALUE", "#NAME", "#N", "#NUM", "#NULL"))
+        head = next((r for r in ws.iter_rows(max_row=10, values_only=True)
+                     if sum(v is not None for v in r) >= 2), ())
+        print("  sheet %r: %d rows x %d cols, %d formulas%s"
+              % (ws.title, ws.max_row, ws.max_column, formulas,
+                 ", %d ERROR values" % errors if errors else ""))
+        show("    header row", (str(v) for v in head if v is not None), cap=20)
+
+def inspect_docx(path, data):
+    try:
+        import docx
+    except ImportError:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+        words = len(re.sub(r"<[^>]+>", " ", xml).split())
+        print("  about %d words (no python-docx here)" % words)
+        return
+    d = docx.Document(io.BytesIO(data))
+    heads = [p.text for p in d.paragraphs
+             if p.style is not None and p.style.name.lower().startswith(("heading", "title"))]
+    print("  %d paragraphs, %d tables" % (len(d.paragraphs), len(d.tables)))
+    show("headings", heads, cap=30)
+
+def inspect_json(path, data):
+    doc = json.loads(data.decode("utf-8-sig"))
+    if isinstance(doc, dict):
+        show("top-level keys", ("%s(%s)" % (k, type(v).__name__)
+                                for k, v in doc.items()), cap=40)
+    else:
+        print("  top level is a %s of %d" % (type(doc).__name__, len(doc)))
+
+def inspect_csv(path, data):
+    import csv
+    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig", "replace"))))
+    print("  %d rows" % len(rows))
+    show("header", rows[0] if rows else [])
+
+def inspect_zip(path, data):
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        infos = [i for i in z.infolist() if not i.is_dir()]
+        show("entries", ("%s (%d B)" % (i.filename, i.file_size) for i in infos), cap=40)
+        for i in infos:
+            ext = os.path.splitext(i.filename)[1].lower()
+            if ext in KINDS and ext != ".zip" and i.file_size <= (50 << 20):
+                with tempfile.NamedTemporaryFile(suffix=ext) as tmp:
+                    tmp.write(z.read(i))
+                    tmp.flush()
+                    print(" in the zip: %s" % i.filename)
+                    run(KINDS[ext], tmp.name)
+
+KINDS = {".dxf": inspect_dxf, ".ifc": inspect_ifc, ".xlsx": inspect_xlsx,
+         ".xlsm": inspect_xlsx, ".docx": inspect_docx, ".json": inspect_json,
+         ".csv": inspect_csv, ".zip": inspect_zip}
+
+def run(fn, path):
+    with open(path, "rb") as f:
+        data = f.read()
+    try:
+        fn(path, data)
+    except Exception as exc:
+        print("  DOES NOT READ: %s: %s" % (type(exc).__name__, str(exc)[:200]))
+
+def inspect(path):
+    print("%s" % path)
+    if not os.path.isfile(path):
+        print("  does not exist")
+        return
+    size = os.path.getsize(path)
+    print("  %d bytes" % size)
+    fn = KINDS.get(os.path.splitext(path)[1].lower())
+    if fn and size:
+        run(fn, path)
+
+def start(template, out):
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    if template.lower().endswith(".dxf"):
+        try:
+            import ezdxf
+            ezdxf.readfile(template).saveas(out)
+        except ImportError:
+            shutil.copyfile(template, out)
+    else:
+        shutil.copyfile(template, out)
+    print("started %s from %s; fill it in, keeping its names" % (out, template))
+    inspect(out)
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "inspect":
+        for p in sys.argv[2:]:
+            inspect(p)
+    elif len(sys.argv) == 4 and sys.argv[1] == "start":
+        start(sys.argv[2], sys.argv[3])
+    else:
+        print(__doc__)
+        sys.exit(2)
+'''
 GATE_PATH = "/tmp/ple_gate.py"
 GATE_MAX_FAILS = 30
 GATE_GAP_CHARS = 4000
@@ -695,6 +993,17 @@ format cannot be made. An archive holds its files at its top level unless the ta
 otherwise: build it from inside the folder (`cd dir && zip out.zip a b`), never from an absolute path, and list \
 its entries to check. When you are done, reply without calling a tool: a short summary of each \
 deliverable, where it is, and the key results."""
+
+# appended to the worker's and the gate's system prompts once FORMATS_TOOL is
+# in the container
+FORMATS_NOTE = """ `python3 /tmp/ple_formats.py inspect <file>...` shows a file as a program reads it -- \
+whether a .dxf opens and which layers its entities sit on, an .ifc's schema, units, classes and spatial tree \
+(IfcProject > IfcSite > IfcBuilding > IfcBuildingStorey, with what each holds), an .xlsx's sheets, header rows, \
+formulas and error values, a .docx's headings, a .json's keys, and each of these inside a .zip."""
+FORMATS_WORK = FORMATS_NOTE + """ Run it on every deliverable you write and fix what it shows. Where the task \
+gives a template for a file, start that file from it -- `python3 /tmp/ple_formats.py start <template> <output>` \
+-- and fill it in, keeping its layer names, sheet names, headers and keys; put each drawing entity on the layer \
+the template or task names for it."""
 
 VERIFIER = """You check an engineer's work on a task in a Linux container. You get the task, the plan, and the \
 engineer's summary of what was delivered. Open every deliverable with your tools (bash starts in {workdir}) and check \
@@ -1340,6 +1649,25 @@ async def missing_files(session, paths):
   return {p: found[p] for p in paths if p in found}
 
 
+async def install_formats(session):
+  """Writes `FORMATS_TOOL` into the task container.
+
+  Args:
+    session: Active `taskbridge.Session` connected to the task container.
+
+  Returns:
+    True when the helper is in place; a failed write is logged and the run
+    goes on without it.
+  """
+  try:
+    await session.write_file(FORMATS_PATH, FORMATS_TOOL)
+  except taskbridge.TaskError as exc:
+    await session.log(safe(f"formats: helper not written ({str(exc)[:200]})"))
+    return False
+  await session.log(f"formats: helper ready at {FORMATS_PATH}")
+  return True
+
+
 async def template_gaps(session):
   """Compares the deliverables with the task's templates (`TEMPLATE_CHECK`).
 
@@ -1746,7 +2074,11 @@ async def solve(session):
   )
   await session.log(safe(f"plan: {plan[:1000]}"))
   await session.log("phase: work")
-  work = conversation(WORKER, session, f"{task}\n\n## Plan\n{plan}")
+  formats = await install_formats(session)
+  work = conversation(
+      WORKER + (FORMATS_WORK if formats else ""), session,
+      f"{task}\n\n## Plan\n{plan}",
+  )
   summary = await agent(
       session, work, TOOLS + extra, until(CHECK_SHARE), final=True
   )
@@ -1791,7 +2123,7 @@ async def solve(session):
         # both fix rounds after it
         paths = "\n".join(named)
         gating = conversation(
-            GATE, session,
+            GATE + (FORMATS_NOTE if formats else ""), session,
             f"## Task\n{task}\n\n## Plan\n{plan}"
             + (f"\n\n## Files the task names (absolute)\n{paths}" if named
                else ""),

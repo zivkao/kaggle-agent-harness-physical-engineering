@@ -74,6 +74,11 @@ class MockModel(BaseHTTPRequestHandler):
     MockModel.role_calls[role] = MockModel.role_calls.get(role, 0) + 1
     call = MockModel.role_calls[role]
     last = str((messages or [{}])[-1].get("content", ""))
+    system = str((messages or [{}])[0].get("content", ""))
+    if role == "worker" and "ple_formats.py start" in system:
+      MockModel.flags["worker_formats"] = True  # P4 helper described
+    if role == "gate" and "ple_formats.py inspect" in system:
+      MockModel.flags["gate_formats"] = True
     if "A reviewer checked" in last:
       MockModel.flags["saw_gap"] = True  # the fix-round prompt arrived
     if "exit code 1" in json.dumps(messages):
@@ -828,17 +833,114 @@ def templates_unit():
     shutil.rmtree(tmp)
 
 
+def formats_unit():
+  """Runs serve.py's FORMATS_TOOL for real on scratch files.
+
+  `inspect` must show an IFC's schema, units, spatial tree, what a storey
+  holds, an undefined reference and a site outside the tree; a DXF's layers
+  and the layer each entity sits on; a JSON's keys; and the same files
+  inside a zip. `start` begins a DXF from its template with the template's
+  layers. With ezdxf or openpyxl missing it falls back to reading text.
+  """
+  import ast
+  import importlib.util
+  import shutil
+  import tempfile
+  import zipfile
+
+  here = os.path.dirname(os.path.abspath(__file__))
+  tree = ast.parse(open(os.path.join(here, "..", "serve.py")).read())
+  tool = next(
+      ast.literal_eval(n.value) for n in tree.body
+      if isinstance(n, ast.Assign)
+      and getattr(n.targets[0], "id", "") == "FORMATS_TOOL"
+  )
+  has_dxf = importlib.util.find_spec("ezdxf") is not None
+  tmp = tempfile.mkdtemp()
+  try:
+    p = lambda name: os.path.join(tmp, name)  # noqa: E731
+    script = p("ple_formats.py")
+    open(script, "w").write(tool)
+    ifc = """ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0a',$,'Hall',$,$,$,$,$,#9);
+#2=IFCSITE('0b',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('0c',$,'B1; main',$,$,$,$,$,.ELEMENT.,$,$,$);
+#4=IFCBUILDINGSTOREY('0d',$,'L1',$,$,$,$,$,.ELEMENT.,0.);
+#5=IFCRELAGGREGATES('0e',$,$,$,#1,(#2));
+#6=IFCRELAGGREGATES('0f',$,$,$,#2,(#3));
+#7=IFCRELAGGREGATES('0g',$,$,$,#3,(#4));
+#8=IFCFURNITURE('0h',$,'Rack 1',$,'Rack',$,$,$,$);
+#10=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#9=IFCUNITASSIGNMENT((#10,#11));
+#12=IFCRELCONTAINEDINSPATIALSTRUCTURE('0i',$,$,$,(#8),#4);
+#13=IFCSITE('0j',$,'Stray site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#15=IFCPROPERTYSINGLEVALUE('a',$,IFCLABEL('x'),$)
+#16=IFCRELDEFINESBYPROPERTIES('0l',$,$,,#8,#17);
+ENDSEC;
+END-ISO-10303-21;
+"""
+    open(p("model.ifc"), "w").write(ifc)
+    layer = lambda n: f"  0\nLAYER\n  2\n{n}\n 70\n0\n"  # noqa: E731
+    dxf = ("  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" + layer("0")
+           + layer("S-CHRD") + layer("S-COLL") + "  0\nENDTAB\n  0\nENDSEC\n"
+           "  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n  8\nS-CHRD\n 10\n0\n"
+           " 20\n0\n 11\n1\n 21\n0\n  0\nLINE\n  8\n0\n 10\n0\n 20\n0\n"
+           " 11\n0\n 21\n1\n  0\nENDSEC\n  0\nEOF\n")
+    open(p("plan_template.dxf"), "w").write(dxf)
+    open(p("record.json"), "w").write('{"sfrs": "W1", "zones": {"Z1": 1}}')
+    with zipfile.ZipFile(p("submission.zip"), "w") as z:
+      z.writestr("plan.dxf", dxf)
+      z.writestr("model.ifc", ifc)
+    run = lambda *a: subprocess.run(  # noqa: E731
+        [sys.executable, script] + list(a), capture_output=True, text=True,
+        check=True).stdout
+    out = run("inspect", p("model.ifc"), p("plan_template.dxf"),
+              p("record.json"), p("submission.zip"), p("none.ifc"))
+    for needle in ("schema: IFC4", "units: LENGTHUNIT=MILLI METRE",
+                   "UNDEFINED references: #11",
+                   "IFCPROJECT #1 'Hall'", "  IFCSITE #2 'Site'",
+                   "IFCBUILDING #3 'B1; main'",
+                   "IFCBUILDINGSTOREY #4 'L1'  holds IFCFURNITURE=1",
+                   "NOT IN THE TREE: IFCSITE #13 'Stray site'",
+                   "SYNTAX: statements not ending in ';': #15",
+                   "SYNTAX: empty argument (',,'; write $ for unset): #16",
+                   "SCHEMA: must be a list (...): IFCRELDEFINESBYPROPERTIES"
+                   " #16 RelatedObjects",
+                   "S-CHRD", "S-COLL",
+                   "top-level keys: sfrs(str), zones(dict)",
+                   "in the zip: plan.dxf", "in the zip: model.ifc",
+                   "does not exist"):
+      assert needle in out, f"formats: inspect lacks {needle!r}:\n{out}"
+    assert ("entities by layer: 0=1, S-CHRD=1" in out), out
+    started = run("start", p("plan_template.dxf"), p("out/plan.dxf"))
+    assert os.path.isfile(p("out/plan.dxf")), started
+    assert "S-COLL" in started, f"formats: start lost a layer:\n{started}"
+    print(f"[PASS] formats_unit: inspect and start"
+          f"{' (with ezdxf)' if has_dxf else ' (no ezdxf: text reading)'}")
+  finally:
+    shutil.rmtree(tmp)
+
+
 async def main():
   guard_unit()
   files_unit()
   templates_unit()
+  formats_unit()
 
   # clean: the scripted full loop completes with all phase markers
   ev, _ = await run_case("clean", {"MOCK_CASE": "clean"}, {})
   assert ev.guards == ["save", "restore"], f"clean: guard calls {ev.guards}"
   assert ev.named == ["", ""], f"clean: named-file checks {ev.named}"
   assert MockModel.flags.get("gate_paths"), "clean: gate not given the paths"
+  assert MockModel.flags.get("worker_formats") and MockModel.flags.get(
+      "gate_formats"), "clean: format helper not described to worker and gate"
   check(ev, log_in=("phase: plan", "phase: work", "phase: gate 1",
+                    "formats: helper ready at /tmp/ple_formats.py",
                     "gate: script ready", "verdict: PASS",
                     "deliverables: 1 of 1 named file(s) in order"),
         log_not_in=("reply announces work", "asking the worker to write"),
