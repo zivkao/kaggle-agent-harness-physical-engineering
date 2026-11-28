@@ -9,7 +9,7 @@
 | 階段 | P4 多格式工具能力（11/27 開工，原訂 12/07–12/13，提前到 11/28–12/05）；P3 已收尾（`0ff74e1`） |
 | 階段任務 | 25/57 勾選（P0 8/9、P1 7/7、P2 6/6、P3 3/5（03/04 延後）、P5 1/6；明細 §3） |
 | 最近全量 | 29 題平均 **0.067**（EXP-039，11/25）；前一次 0.038（EXP-029） |
-| 最近單題 | EXP-044 seismic 0.028（11/27，該題目前最高） |
+| 最近單題 | EXP-045 seismic 0.033（11/28，該題目前最高）；roof-deck 0.0046→0（worker 手工拼 xlsx） |
 | 模型 | Gemma 4 26B（跑題＋judge），llama-server 128K，`127.0.0.1:8090` |
 | 截止 | 2027-01-05 23:59 UTC（台灣 01/06 07:59），目標 01/03 凍結 |
 
@@ -18,8 +18,8 @@
 ### 下一步
 
 1. **P4（11/27–12/05，進行中）**：harness 提供通用格式工具，不針對題目，每項以相關 5–6 題重跑驗證。設計改為「檢視＋從範本起手」，不做 IFC 骨架（各題 IFC 規範互相衝突，日誌（七十二））：
-   - `/tmp/ple_formats.py` inspect／start 已實作並驗證（日誌（七十三））；待 commit，接著重跑 data-center-site-model、data-hall-mep-routing、wind、seismic，加 roof-deck 對照。
-   - 之後依重跑結果決定下一項（xlsx 公式／錯誤值、docx 渲染檢查等）。
+   - `/tmp/ple_formats.py` inspect／start 已上線（`39c24fa`，日誌（七十三））；EXP-045 證實 worker 會用，seismic 0.033 創新高，data-center 的 IFC 語法錯誤全修好（日誌（七十四））。
+   - 日誌（七十四）④ 的 5 項通用改進已實作並驗證（日誌（七十五））；待 commit，接著重跑 data-center-site-model、data-hall-mep-routing、roof-deck-design、seismic-diaphragm-shear。
 2. **12/06 前後**：全量 29 題檢查點，看 P3＋P4 累積效果與有無退步（對照 EXP-039 平均 0.067）。
 3. **12/14–12/20 P5**：正式全量回歸，同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 

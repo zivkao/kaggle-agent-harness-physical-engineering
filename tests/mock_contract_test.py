@@ -134,6 +134,9 @@ class MockModel(BaseHTTPRequestHandler):
           MockModel.flags["pushes"] = MockModel.flags.get("pushes", 0) + 1
       if "missing, empty or do not open" in last:
         MockModel.flags["saw_missing"] = True
+      if "Rebuild each Office file" in last:
+        MockModel.flags["office_hints"] = MockModel.flags.get(
+            "office_hints", 0) + 1
       if case == "ratio_carry":  # a long read first, then as clean
         if call == 1:
           return self.tool("bash", {"command": "cat big_input.txt"})
@@ -827,6 +830,20 @@ def templates_unit():
     for good in ("schedule.csv", "Estimate", "Instructions", "lacks sheets Calc"):
       assert good not in body, f"templates: {good} flagged:\n{body}"
     assert "output/plan.dxf\t" not in body, f"templates: used layer missed:\n{body}"
+    # EXP-045 seismic: a copy outside the task's named output folder counts
+    # only when no named files are given
+    os.makedirs(os.path.join(task, "stray", "output"))
+    w("stray/output/design_record.json", "{}")
+    loose = subprocess.run([sys.executable, script, task], capture_output=True,
+                           text=True, check=True).stdout
+    assert "stray/output/design_record.json\t" in loose, loose
+    named = subprocess.run(
+        [sys.executable, script, task,
+         os.path.join(task, "output", "submission.zip")],
+        capture_output=True, text=True, check=True).stdout
+    assert "stray/" not in named, f"templates: stray copy compared:\n{named}"
+    assert "submission.zip!design_record.json\t" in named, named
+    assert "output/schedule.csv" not in named  # same folder, still fine
     print(f"[PASS] templates_unit: {len(want)} gaps found, matching files pass"
           f"{'' if has_xl else ' (no openpyxl: .xlsx not compared)'}")
   finally:
@@ -881,10 +898,15 @@ DATA;
 #13=IFCSITE('0j',$,'Stray site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
 #15=IFCPROPERTYSINGLEVALUE('a',$,IFCLABEL('x'),$)
 #16=IFCRELDEFINESBYPROPERTIES('0l',$,$,,#8,#17);
+#18=IFCPROPERTYSET('0m',$,'P',$,(#15),$);
 ENDSEC;
 END-ISO-10303-21;
 """
     open(p("model.ifc"), "w").write(ifc)
+    # EXP-045 data-center: one argument too many shifts UnitsInContext
+    open(p("shifted.ifc"), "w").write(ifc.replace(
+        "#1=IFCPROJECT('0a',$,'Hall',$,$,$,$,$,#9);",
+        "#1=IFCPROJECT('0a',$,'Hall',$,$,$,$,$,(#2),#9);"))
     layer = lambda n: f"  0\nLAYER\n  2\n{n}\n 70\n0\n"  # noqa: E731
     dxf = ("  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" + layer("0")
            + layer("S-CHRD") + layer("S-COLL") + "  0\nENDTAB\n  0\nENDSEC\n"
@@ -917,11 +939,22 @@ END-ISO-10303-21;
                    "does not exist"):
       assert needle in out, f"formats: inspect lacks {needle!r}:\n{out}"
     assert ("entities by layer: 0=1, S-CHRD=1" in out), out
+    assert "IFCPROPERTYSET #18 has 6, IFC4 has 5" in out, out
+    assert "UnitsInContext" not in out.split("plan_template.dxf")[0], out
+    shifted = run("inspect", p("shifted.ifc"))
+    for needle in ("IFCPROJECT #1 has 10, IFC4 has 9",
+                   "IFCPROJECT #1 UnitsInContext (9th argument) is IFCSITE,"
+                   " not an IfcUnitAssignment"):
+      assert needle in shifted, f"formats: shifted lacks {needle!r}:\n{shifted}"
+    if importlib.util.find_spec("ifcopenshell") is not None:
+      assert "validate:" in out, f"formats: ifcopenshell not used:\n{out}"
     started = run("start", p("plan_template.dxf"), p("out/plan.dxf"))
     assert os.path.isfile(p("out/plan.dxf")), started
     assert "S-COLL" in started, f"formats: start lost a layer:\n{started}"
+    has_ifc = importlib.util.find_spec("ifcopenshell") is not None
     print(f"[PASS] formats_unit: inspect and start"
-          f"{' (with ezdxf)' if has_dxf else ' (no ezdxf: text reading)'}")
+          f"{' (with ezdxf)' if has_dxf else ' (no ezdxf: text reading)'}"
+          f"{' (with ifcopenshell)' if has_ifc else ''}")
   finally:
     shutil.rmtree(tmp)
 
@@ -1388,6 +1421,20 @@ async def main():
                     " sfrs", "phase: fix 1", "phase: gate 2",
                     "verdict: PASS"),
         log_not_in=("phase: fix 2",), name="template_gap")
+
+  # office_hint: a delivered zip holds a workbook that does not open (EXP-045
+  # roof-deck: XML written by hand); the push after the work and the fix
+  # round both say to rebuild it with its library
+  bad = ("/app/out.txt\tholds calc.xlsx, which does not open as .xlsx"
+         " (OSError: File contains no valid workbook part)\n")
+  ev, _ = await run_case(
+      "office_hint", {"MOCK_CASE": "clean"},
+      {"missing_outs": [bad, bad, ""]},
+  )
+  assert MockModel.flags.get("office_hints") == 2, (
+      f"office_hint: {MockModel.flags.get('office_hints')} hints, want 2")
+  check(ev, log_in=("deliverables: asking the worker", "phase: fix 1",
+                    "verdict: PASS"), name="office_hint")
 
   # repeat_deliverable: a named file still missing after a fix round is
   # sent again

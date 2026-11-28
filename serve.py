@@ -188,6 +188,20 @@ MISSING = (
     " type:\n{files}\n\nWrite them now with your tools, then reply with your"
     " updated summary."
 )
+# EXP-045 roof-deck: the worker wrote both workbooks' XML by hand with
+# zipfile; FILES_CHECK flagged one from the first round, five fix rounds did
+# not fix it, and the grader could not read the other. Sent with any gap
+# saying an Office file does not open.
+OFFICE_BROKE = re.compile(
+    r"\.(?:xlsx|xlsm|docx|docm|pptx)\b[^\n]*(?:does not open|is not a valid"
+    r"|not a zip archive|corrupt)", re.I)
+OFFICE_HINT = (
+    "\n\nRebuild each Office file named above with its library -- openpyxl"
+    " for .xlsx, python-docx for .docx, python-pptx for .pptx (or LibreOffice"
+    " `soffice --headless --convert-to`) -- starting from the task's template"
+    " where there is one, never by writing its XML or zip parts yourself;"
+    " then open it again with that library to check."
+)
 FILES_PATH = "/tmp/ple_deliverables.py"
 # prints `<path>\t<what is wrong>` for each argument that does not exist, is
 # empty, or does not open as its extension says; opens Office files with
@@ -320,6 +334,14 @@ for d, subs, names in os.walk(root):
             tmpls.append(p)
     if seen > 200000:
         break
+# EXP-045 seismic: the worker also wrote copies under /filesystem/output/,
+# outside the task folder, and their 12 gap lines took the fix rounds; with
+# the task's named files given, only their folders (and zips there) count
+named = [os.path.abspath(p) for p in sys.argv[2:]]
+if named:
+    homes = {os.path.dirname(p) for p in named}
+    outs = [p for p in outs if os.path.abspath(p) in named
+            or os.path.dirname(os.path.abspath(p)) in homes]
 def candidates(name):
     for p in outs:
         try:
@@ -578,12 +600,80 @@ def split_args(s):
 def refs(field):
     return [int(n) for n in re.findall(r"#(\d+)", field)]
 
+# IFC4 (ADD2 TC1) argument counts of classes hand-written models use most
+ARGS = {"IFCPROJECT": 9, "IFCSITE": 14, "IFCBUILDING": 12,
+        "IFCBUILDINGSTOREY": 10, "IFCSPACE": 11, "IFCRELAGGREGATES": 6,
+        "IFCRELCONTAINEDINSPATIALSTRUCTURE": 6, "IFCRELDEFINESBYPROPERTIES": 6,
+        "IFCPROPERTYSET": 5, "IFCPROPERTYSINGLEVALUE": 4, "IFCSIUNIT": 4,
+        "IFCUNITASSIGNMENT": 1, "IFCCARTESIANPOINT": 1, "IFCDIRECTION": 1,
+        "IFCAXIS2PLACEMENT3D": 3, "IFCLOCALPLACEMENT": 2,
+        "IFCEXTRUDEDAREASOLID": 4, "IFCSHAPEREPRESENTATION": 4,
+        "IFCPRODUCTDEFINITIONSHAPE": 3,
+        "IFCGEOMETRICREPRESENTATIONCONTEXT": 6,
+        "IFCGEOMETRICREPRESENTATIONSUBCONTEXT": 10,
+        "IFCARBITRARYCLOSEDPROFILEDEF": 3, "IFCRECTANGLEPROFILEDEF": 5,
+        "IFCPOLYLINE": 1, "IFCFURNITURE": 9, "IFCBUILDINGELEMENTPROXY": 9,
+        "IFCCOLUMN": 9, "IFCBEAM": 9, "IFCWALL": 9, "IFCSLAB": 9}
+
+def validate(path):
+    # EXP-045 data-hall-mep-routing: 158 schema/EXPRESS violations stopped
+    # the grader; where ifcopenshell imports, list what its validator finds
+    try:
+        import ifcopenshell
+        import ifcopenshell.validate as v
+    except Exception:
+        return
+    try:
+        model = ifcopenshell.open(path)
+        if hasattr(v, "json_logger"):
+            log = v.json_logger()
+            v.validate(model, log)
+            found = []
+            for s in log.statements:
+                if not isinstance(s, dict):
+                    found.append(str(s))
+                    continue
+                what = str(s.get("message", s))
+                if s.get("attribute"):  # e.g. IfcFurniture.GlobalId
+                    what += " " + str(s["attribute"])
+                inst = str(s.get("instance") or "")
+                found.append(what + (" at " + inst.split("=")[0] if inst else ""))
+        else:
+            import logging
+            class Keep(logging.Handler):
+                def __init__(self):
+                    super().__init__()
+                    self.msgs = []
+                def emit(self, rec):
+                    self.msgs.append(rec.getMessage())
+            log, keep = logging.getLogger("ple_validate"), Keep()
+            log.addHandler(keep)
+            v.validate(model, log)
+            found = keep.msgs
+    except Exception as exc:
+        print("  ifcopenshell %s validate: DOES NOT OPEN: %s: %s"
+              % (getattr(ifcopenshell, "version", "?"), type(exc).__name__,
+                 str(exc)[:200]))
+        return
+    if not found:
+        print("  ifcopenshell %s validate: no schema violations"
+              % getattr(ifcopenshell, "version", "?"))
+        return
+    kinds = Counter(re.sub(r" at #\d+$|#\d+", "", m.splitlines()[0])[:110]
+                    for m in found)
+    print("  ifcopenshell %s validate: %d SCHEMA VIOLATIONS"
+          % (getattr(ifcopenshell, "version", "?"), len(found)))
+    for m, c in kinds.most_common(8):
+        print("    %dx %s" % (c, m))
+    for m in found[:3]:
+        print("    e.g. " + " ".join(m.split())[:220])
+
 def inspect_ifc(path, data):
     text = data.decode("utf-8", "replace")
     schema = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", text)
     print("  schema: %s" % (schema.group(1) if schema else "not stated"))
-    body = re.split(r"\bDATA\s*;", text, 1)[-1]
-    body = re.split(r"\bENDSEC\s*;", body, 1)[0]
+    body = re.split(r"\bDATA\s*;", text, maxsplit=1)[-1]
+    body = re.split(r"\bENDSEC\s*;", body, maxsplit=1)[0]
     # each statement runs from its `#n=` to the next one, so one missing `;`
     # (EXP-042 data-center: 120 of them, graded IFC_INVALID) is reported
     # instead of hiding the rest of the file
@@ -624,6 +714,28 @@ def inspect_ifc(path, data):
                 not_list.append("%s #%d %s" % (k, n, field))
     if not_list:
         show("SCHEMA: must be a list (...)", not_list, cap=10)
+    # EXP-045 data-center: IFCPROJECT written with 10 arguments, so its
+    # UnitsInContext landed in RepresentationContexts and the grader found
+    # no length unit; IFC4 argument counts of the common classes
+    if schema and schema.group(1).upper().startswith("IFC4"):
+        wrong = []
+        for n, (k, a) in ents.items():
+            want = ARGS.get(k)
+            if want is not None:
+                got = len(split_args(a)) if a.strip() else 0
+                if got != want:
+                    wrong.append("%s #%d has %d, IFC4 has %d" % (k, n, got, want))
+        if wrong:
+            show("SCHEMA: wrong argument count", wrong, cap=10)
+    for n, (k, a) in ents.items():
+        if k == "IFCPROJECT":
+            f = split_args(a)
+            unit = refs(f[8]) if len(f) > 8 else []
+            kind = ents.get(unit[0], ("missing",))[0] if unit else "unset"
+            if kind != "IFCUNITASSIGNMENT":
+                print("  SCHEMA: IFCPROJECT #%d UnitsInContext (9th argument) is %s,"
+                      " not an IfcUnitAssignment" % (n, kind))
+    validate(path)
     kinds = Counter(k for k, _ in ents.values())
     show("by class", ("%s=%d" % kv for kv in kinds.most_common(30)), cap=30)
     missing = sorted({r for _, a in ents.values() for r in refs(a)} - set(ents))
@@ -1668,7 +1780,7 @@ async def install_formats(session):
   return True
 
 
-async def template_gaps(session):
+async def template_gaps(session, named):
   """Compares the deliverables with the task's templates (`TEMPLATE_CHECK`).
 
   A check that cannot run is logged and reports nothing, so it never stops
@@ -1676,6 +1788,8 @@ async def template_gaps(session):
 
   Args:
     session: Active `taskbridge.Session` connected to the task container.
+    named: Absolute paths from `named_files`; when given, only deliverables
+      in their folders (or inside a zip there) are compared.
 
   Returns:
     `(templates, matched, gaps)`: how many templates were found, how many
@@ -1685,7 +1799,8 @@ async def template_gaps(session):
   try:
     await session.write_file(TEMPLATE_PATH, TEMPLATE_CHECK)
     result = await session.exec(
-        f"python3 {TEMPLATE_PATH} {shlex.quote(session.workdir)}"
+        f"python3 {TEMPLATE_PATH} {shlex.quote(session.workdir)} "
+        + " ".join(shlex.quote(p) for p in named)
     )
   except taskbridge.TaskError as exc:
     await session.log(safe(f"templates: check failed ({str(exc)[:200]})"))
@@ -2094,7 +2209,11 @@ async def solve(session):
   # form that does not open
   if missing and time_for(until(CHECK_SHARE / 2)):
     await session.log("deliverables: asking the worker to write them")
-    work.append({"role": "user", "content": MISSING.format(files=faults)})
+    work.append({
+        "role": "user",
+        "content": MISSING.format(files=faults)
+        + (OFFICE_HINT if OFFICE_BROKE.search(faults) else ""),
+    })
     summary = (
         await agent(
             session, work, TOOLS + extra, until(CHECK_SHARE / 2), final=True
@@ -2232,7 +2351,7 @@ async def solve(session):
     missing = await missing_files(session, named)
     # and so does a deliverable missing a key, sheet, header or layer its
     # template holds
-    n_tmpl, n_matched, shape = await template_gaps(session)
+    n_tmpl, n_matched, shape = await template_gaps(session, named)
     if n_tmpl and round_num == 1:
       await session.log(
           f"templates: {n_tmpl} found, {n_matched} deliverable(s) matched,"
@@ -2281,6 +2400,8 @@ async def solve(session):
       sends[g] = sends.get(g, 0) + 1
     await session.log(f"phase: fix {round_num}")
     note = UNCHANGED_NOTE.format(lines="\n".join(resent)) if resent else ""
+    if OFFICE_BROKE.search(verdict):
+      note += OFFICE_HINT
     work.append({
         "role": "user",
         "content": (
