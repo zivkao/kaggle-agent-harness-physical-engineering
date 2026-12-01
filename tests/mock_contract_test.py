@@ -134,6 +134,8 @@ class MockModel(BaseHTTPRequestHandler):
           MockModel.flags["pushes"] = MockModel.flags.get("pushes", 0) + 1
       if "missing, empty or do not open" in last:
         MockModel.flags["saw_missing"] = True
+      if "Lines marked FAIL FORMAT" in last:
+        MockModel.flags["format_note"] = True
       if "Rebuild each Office file" in last:
         MockModel.flags["office_hints"] = MockModel.flags.get(
             "office_hints", 0) + 1
@@ -339,6 +341,7 @@ class Evaluator:
     self.n_execs = 0
     self.n_gate = 0  # mechanical-check runs (own counter, see below)
     self.n_tmpl = 0  # template comparisons (own counter)
+    self.n_fmt = 0  # harness format checks (own counter)
     self.guards = []  # check-guard commands (save / restore), not counted
     self.named = []  # named-file checks and what each reported missing
 
@@ -393,6 +396,21 @@ class Evaluator:
           outs = self.cfg.get("missing_outs") or [""]
           out = outs[min(len(self.named), len(outs) - 1)]
           self.named.append(out)
+          await ws.send(json.dumps({
+              "type": "result",
+              "id": message["id"],
+              "exit_code": 0,
+              "output": out,
+              "truncated": False,
+              "timed_out": False,
+          }))
+          continue
+        if "ple_formats.py inspect" in cmd:
+          # the harness's own format check runs outside the counters too;
+          # scripted per call from $format_outs (default: nothing found)
+          outs = self.cfg.get("format_outs") or [""]
+          out = outs[min(self.n_fmt, len(outs) - 1)]
+          self.n_fmt += 1
           await ws.send(json.dumps({
               "type": "result",
               "id": message["id"],
@@ -1421,6 +1439,41 @@ async def main():
                     " sfrs", "phase: fix 1", "phase: gate 2",
                     "verdict: PASS"),
         log_not_in=("phase: fix 2",), name="template_gap")
+
+  # format_gap: the gate passes but the harness's own inspect finds a schema
+  # fault (EXP-046 data-center: IFCPROJECT with 10 arguments, seen seven
+  # times by the worker and never fixed); it fails the round and, unchanged,
+  # is sent again to the next fix round instead of being dropped
+  bad = ("/app/out.ifc\n  9350 bytes\n  schema: IFC4\n  156 entities\n"
+         "  SCHEMA: wrong argument count: IFCPROJECT #1 has 10, IFC4 has 9\n"
+         "  units: LENGTHUNIT=METRE\n")
+  ev, _ = await run_case(
+      "format_gap", {"MOCK_CASE": "clean"}, {"format_outs": [bad, bad, ""]},
+  )
+  assert MockModel.flags.get("format_note"), "format_gap: no inspect note"
+  check(ev, log_in=("format check: 1 gap(s)",
+                    "verdict: FAIL FORMAT: /app/out.ifc: SCHEMA: wrong argument"
+                    " count: IFCPROJECT #1 has 10, IFC4 has 9",
+                    "phase: fix 1", "phase: fix 2", "phase: gate 3",
+                    "verdict: PASS"),
+        log_not_in=("not sent again",), name="format_gap")
+
+  # format_zip: validator findings for a model inside a delivered zip carry
+  # the zip path, the member and the most common violations
+  zipped = ("/app/sub.zip\n  2000 bytes\n  entries: model.ifc (900 B)\n"
+            " in the zip: model.ifc\n  schema: IFC4\n"
+            "  ifcopenshell 0.8.4 validate: 2 SCHEMA VIOLATIONS\n"
+            "    1x Attribute not optional IfcFurniture.GlobalId\n"
+            "    1x Attribute not optional IfcCartesianPoint.Coordinates\n"
+            "    e.g. Attribute not optional IfcFurniture.GlobalId at #8\n")
+  ev, _ = await run_case(
+      "format_zip", {"MOCK_CASE": "clean"}, {"format_outs": [zipped, ""]},
+  )
+  check(ev, log_in=("FAIL FORMAT: /app/sub.zip!model.ifc: ifcopenshell 0.8.4"
+                    " validate: 2 SCHEMA VIOLATIONS (1x Attribute not optional"
+                    " IfcFurniture.GlobalId; 1x Attribute not optional"
+                    " IfcCartesianPoint.Coordinates)", "verdict: PASS"),
+        log_not_in=("e.g. Attribute",), name="format_zip")
 
   # office_hint: a delivered zip holds a workbook that does not open (EXP-045
   # roof-deck: XML written by hand); the push after the work and the fix

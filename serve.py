@@ -615,6 +615,28 @@ ARGS = {"IFCPROJECT": 9, "IFCSITE": 14, "IFCBUILDING": 12,
         "IFCPOLYLINE": 1, "IFCFURNITURE": 9, "IFCBUILDINGELEMENTPROXY": 9,
         "IFCCOLUMN": 9, "IFCBEAM": 9, "IFCWALL": 9, "IFCSLAB": 9}
 
+def gist(msg, attr):
+    # a validator message is "On instance:\n <the instance>\n ^^^\n<what is
+    # wrong>" or "With attribute:\n <attribute ...>\nValue:\n <value>\nNot
+    # valid"; keep what is wrong, without the echoed instance or value
+    keep, skip = [], False
+    for line in (l.strip() for l in msg.splitlines()):
+        if not line or set(line) <= set("^ "):
+            continue
+        if line in ("On instance:", "For instance:", "Value:"):
+            skip = True
+            continue
+        if line in ("With attribute:", "With inverse:"):
+            continue
+        if skip:
+            skip = False
+            continue
+        keep.append(line)
+    text = re.sub(r"<[^<>]{50,}>", "<...>", " ".join(keep)) or "violation"
+    if attr and attr.split(".")[-1] not in text:
+        text += " " + attr
+    return text[:160]
+
 def validate(path):
     # EXP-045 data-hall-mep-routing: 158 schema/EXPRESS violations stopped
     # the grader; where ifcopenshell imports, list what its validator finds
@@ -631,13 +653,12 @@ def validate(path):
             found = []
             for s in log.statements:
                 if not isinstance(s, dict):
-                    found.append(str(s))
+                    found.append(gist(str(s), ""))
                     continue
-                what = str(s.get("message", s))
-                if s.get("attribute"):  # e.g. IfcFurniture.GlobalId
-                    what += " " + str(s["attribute"])
                 inst = str(s.get("instance") or "")
-                found.append(what + (" at " + inst.split("=")[0] if inst else ""))
+                found.append(gist(str(s.get("message", "")),
+                                  str(s.get("attribute") or ""))
+                             + (" at " + inst.split("=")[0] if inst else ""))
         else:
             import logging
             class Keep(logging.Handler):
@@ -659,8 +680,7 @@ def validate(path):
         print("  ifcopenshell %s validate: no schema violations"
               % getattr(ifcopenshell, "version", "?"))
         return
-    kinds = Counter(re.sub(r" at #\d+$|#\d+", "", m.splitlines()[0])[:110]
-                    for m in found)
+    kinds = Counter(re.sub(r" at #\d+$", "", m)[:110] for m in found)
     print("  ifcopenshell %s validate: %d SCHEMA VIOLATIONS"
           % (getattr(ifcopenshell, "version", "?"), len(found)))
     for m, c in kinds.most_common(8):
@@ -910,8 +930,9 @@ GATE_MAX_FAILS = 30
 GATE_GAP_CHARS = 4000
 GATE_SCRIPT_CHARS = 60_000
 # gap lines sent to every fix round even when unchanged: a named deliverable
-# still missing or broken
-KEEP_SENDING = ("FAIL DELIVERABLE",)
+# still missing or broken, or one a grader's parse or schema gate would stop
+# (EXP-046: a fault the worker saw seven times stayed in the file)
+KEEP_SENDING = ("FAIL DELIVERABLE", "FAIL FORMAT")
 # The check roles (gate, its script, verifier) must not change the
 # deliverables, but their tools can (EXP-026 #3: the gate script ran
 # `zip -u` and added duplicates to submission.zip; EXP-028 #1: the gate
@@ -1780,6 +1801,89 @@ async def install_formats(session):
   return True
 
 
+# EXP-046: the worker ran inspect 32 times on data-center's model.ifc, saw
+# "IFCPROJECT #1 has 10, IFC4 has 9" seven times and never changed it; on
+# mep-routing it never inspected the IFC its script made. The harness runs
+# inspect itself each round and sends what blocks a grader's parse or schema
+# gate as `FAIL FORMAT` lines, which every fix round receives.
+FORMAT_FAULT = (
+    "SYNTAX:", "SCHEMA:", "UNDEFINED references", "NOT IN THE TREE",
+    "NO IfcProject", "NO DATA entities", "DOES NOT READ",
+)
+FORMAT_NOTE = (
+    "\n\nLines marked FAIL FORMAT come from `python3 /tmp/ple_formats.py"
+    " inspect <file>`: fix the file (or the script that writes it), then run"
+    " inspect on it again until those lines are gone."
+)
+
+
+def format_lines(output):
+  """Turns `inspect` output into `FAIL FORMAT: <file>: <fault>` lines.
+
+  Args:
+    output: What `ple_formats.py inspect` printed for one or more files.
+
+  Returns:
+    The fault lines, in order and without repeats; a validator's summary
+    line carries its most common violations.
+  """
+  gaps, kinds, base, here, last = [], {}, "", "", None
+  for raw in output.splitlines():
+    text = raw.strip()
+    if not text:
+      continue
+    if not raw.startswith(" "):  # a file's header line: its path
+      base = here = text
+      last = None
+    elif text.startswith("in the zip:"):
+      here = f"{base}!{text[len('in the zip:'):].strip()}"
+      last = None
+    elif last is not None and re.match(r"\d+x ", text):
+      kinds.setdefault(last, [])
+      if len(kinds[last]) < 4:  # e.g. "3x Attribute not optional ..."
+        kinds[last].append(text)
+    elif (text.startswith(FORMAT_FAULT) or "validate: DOES NOT OPEN" in text
+          or "SCHEMA VIOLATIONS" in text or "ERROR values" in text):
+      gaps.append(f"FAIL FORMAT: {here}: {text}")
+      last = len(gaps) - 1 if "SCHEMA VIOLATIONS" in text else None
+  done = [
+      g + (f" ({'; '.join(kinds[i])})" if i in kinds else "")
+      for i, g in enumerate(gaps)
+  ]
+  return list(dict.fromkeys(g[:500] for g in done))
+
+
+async def format_gaps(session, named):
+  """Runs `inspect` on the named deliverables and their folders' models.
+
+  Covers each named file (a zip's files too) and every .ifc or .dxf in a
+  named file's folder (EXP-046 mep-routing: the named file was the script,
+  the IFC it wrote sat beside it). A check that cannot run reports nothing.
+
+  Args:
+    session: Active `taskbridge.Session` connected to the task container.
+    named: Absolute paths from `named_files`.
+
+  Returns:
+    `FAIL FORMAT` lines from `format_lines`.
+  """
+  if not named:
+    return []
+  dirs = " ".join(shlex.quote(d) for d in dict.fromkeys(
+      os.path.dirname(p) for p in named))
+  files = " ".join(shlex.quote(p) for p in named)
+  try:
+    result = await session.exec(
+        f"python3 {FORMATS_PATH} inspect {files} $(find {dirs} -maxdepth 1"
+        " -type f \\( -iname '*.ifc' -o -iname '*.dxf' \\) 2>/dev/null)",
+        timeout_sec=300,
+    )
+  except taskbridge.TaskError as exc:
+    await session.log(safe(f"format check: failed ({str(exc)[:200]})"))
+    return []
+  return format_lines(result.get("output") or "")
+
+
 async def template_gaps(session, named):
   """Compares the deliverables with the task's templates (`TEMPLATE_CHECK`).
 
@@ -2357,10 +2461,14 @@ async def solve(session):
           f"templates: {n_tmpl} found, {n_matched} deliverable(s) matched,"
           f" {len(shape)} gap(s)"
       )
-    if missing or shape:
+    # and so does a file the format helper finds a parse or schema fault in
+    form = await format_gaps(session, named) if formats else []
+    if round_num == 1 and formats and named:
+      await session.log(f"format check: {len(form)} gap(s)")
+    if missing or shape or form:
       gaps = "\n".join(
           [f"FAIL DELIVERABLE: {p} {why}" for p, why in missing.items()]
-          + shape
+          + form + shape
       )
       verdict = (
           gaps if verdict.strip("*_. \r\n\t").upper() in ("", "PASS")
@@ -2402,6 +2510,8 @@ async def solve(session):
     note = UNCHANGED_NOTE.format(lines="\n".join(resent)) if resent else ""
     if OFFICE_BROKE.search(verdict):
       note += OFFICE_HINT
+    if "FAIL FORMAT:" in verdict:
+      note += FORMAT_NOTE
     work.append({
         "role": "user",
         "content": (
