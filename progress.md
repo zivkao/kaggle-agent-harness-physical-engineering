@@ -20,7 +20,8 @@
 1. **P4（11/27–12/05，進行中）**：harness 提供通用格式工具，不針對題目，每項以相關 5–6 題重跑驗證。設計改為「檢視＋從範本起手」，不做 IFC 骨架（各題 IFC 規範互相衝突，日誌（七十二））：
    - `/tmp/ple_formats.py` inspect／start 已上線（`39c24fa`，日誌（七十三））；EXP-045 證實 worker 會用，seismic 0.033 創新高，data-center 的 IFC 語法錯誤全修好（日誌（七十四））。
    - 日誌（七十四）④ 的 5 項通用改進已上線（`c566eb5`，日誌（七十五））；EXP-046：roof-deck 0.0082、seismic 0.0346 皆該題最高，IFC 兩題仍 0（日誌（七十六））。
-   - `FAIL FORMAT`（harness 每輪自己跑 inspect、格式錯誤每輪都送）已實作並驗證（日誌（七十七））；待 commit，接著重跑 data-center-site-model、data-hall-mep-routing，加 seismic 對照。
+   - `FAIL FORMAT`（harness 每輪自己跑 inspect、格式錯誤每輪都送）已上線（`4345316`，日誌（七十七））；EXP-047：IFC 兩題仍 0、seismic 0.0280——兩題以相對路徑點名交付檔，格式檢查空跑（日誌（七十八））。
+   - 日誌（七十八）④ 三項修正已實作並驗證（格式檢查改掃交付資料夾、gate 腳本自身錯誤當下走修復、inspect 加「幾何沒掛上」；日誌（七十九））；待 commit，接著重跑 data-center-site-model、data-hall-mep-routing。
 2. **12/06 前後**：全量 29 題檢查點，看 P3＋P4 累積效果與有無退步（對照 EXP-039 平均 0.067）。
 3. **12/14–12/20 P5**：正式全量回歸，同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 

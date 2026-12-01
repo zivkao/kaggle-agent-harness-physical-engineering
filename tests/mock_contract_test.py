@@ -169,10 +169,12 @@ class MockModel(BaseHTTPRequestHandler):
         MockModel.flags["saw_run_repair"] = True
       if "before finishing its checks" in last and "KeyError" in last:
         MockModel.flags["saw_stop_repair"] = True
-      if "reads like a Python error" in last and "already closed" in last:
+      if "read like a Python error" in last and "already closed" in last:
         MockModel.flags["saw_exc_repair"] = True
-      if "reads like a Python error" in last and "file format" in last:
+      if "read like a Python error" in last and "file format" in last:
         MockModel.flags["saw_bytes_repair"] = True
+      if "read like a Python error" in last and '"<string>"' in last:
+        MockModel.flags["saw_self_repair"] = True
       if case == "gate_fallback":  # prose instead of a script
         return {"role": "assistant", "content": "I could not write a script"}
       if case == "gate_fence":  # the script itself checks for a fence
@@ -351,7 +353,8 @@ class Evaluator:
         "type": "task",
         "protocol": 1,
         "session": "mock",
-        "instruction": "Write /app/out.txt containing hi.",
+        "instruction": self.cfg.get(
+            "instruction", "Write /app/out.txt containing hi."),
         "workdir": "/app",
         "limits": {
             "agent_timeout_sec": self.cfg.get("agent_timeout_sec", 3600),
@@ -964,6 +967,17 @@ END-ISO-10303-21;
                    "IFCPROJECT #1 UnitsInContext (9th argument) is IFCSITE,"
                    " not an IfcUnitAssignment"):
       assert needle in shifted, f"formats: shifted lacks {needle!r}:\n{shifted}"
+    # EXP-047 data-center: shapes written but never attached to a product
+    assert ("NO GEOMETRY: contained elements with Representation $:"
+            " IFCFURNITURE #8 'Rack 1'") in out, out
+    assert "GEOMETRY NOT ATTACHED" not in out, out
+    open(p("loose.ifc"), "w").write(ifc.replace(
+        "#18=", "#19=IFCSHAPEREPRESENTATION(#20,'Body','SweptSolid',(#21));\n"
+        "#22=IFCSHAPEREPRESENTATION(#20,'Axis','Curve3D',(#21));\n"
+        "#23=IFCPRODUCTDEFINITIONSHAPE($,$,(#22));\n#18="))
+    loose = run("inspect", p("loose.ifc"))
+    assert ("GEOMETRY NOT ATTACHED: no IfcProductDefinitionShape lists:"
+            " IFCSHAPEREPRESENTATION #19\n") in loose, loose
     if importlib.util.find_spec("ifcopenshell") is not None:
       assert "validate:" in out, f"formats: ifcopenshell not used:\n{out}"
     started = run("start", p("plan_template.dxf"), p("out/plan.dxf"))
@@ -1401,6 +1415,19 @@ async def main():
                     "gate: fixed script ready", "verdict: PASS"),
         log_not_in=("phase: fix 2",), name="gate_exc_bytes")
 
+  # gate_self: a FAIL line quoting code the script ran from a string
+  # (EXP-047 mep-routing: `File "<string>", line 11` sent to the worker three
+  # rounds running) goes to the gate in the first round, before any fix round
+  ev, _ = await run_case(
+      "gate_self", {"MOCK_CASE": "clean"},
+      {"gate_outs": ['PASS Q1\nFAIL: Python execution error:   File'
+                     ' "<string>", line 11', "PASS scripted-ok"]},
+  )
+  assert MockModel.flags.get("saw_self_repair"), "gate_self: no repair turn"
+  check(ev, log_in=("1 FAIL line(s) read like the script's own error",
+                    "gate: fixed script ready", "verdict: PASS"),
+        log_not_in=("phase: fix 1", "unchanged FAIL"), name="gate_self")
+
   # gate_exc_new: the same kind of line seen for the first time is a gap for
   # the worker (EXP-041 lv-cable-sizing: the fix round cleared it)
   ev, _ = await run_case(
@@ -1457,6 +1484,23 @@ async def main():
                     "phase: fix 1", "phase: fix 2", "phase: gate 3",
                     "verdict: PASS"),
         log_not_in=("not sent again",), name="format_gap")
+
+  # format_relative: the task names its deliverable without a leading slash
+  # (EXP-047 data-center `submission/model.ifc`), so nothing is named; the
+  # format check still looks in the working directory's deliverable folders
+  rel = bad.replace("/app/out.ifc", "/app/submission/model.ifc")
+  ev, _ = await run_case(
+      "format_relative", {"MOCK_CASE": "clean"},
+      {"format_outs": [rel, ""],
+       "instruction": "Submit submission/model.ifc built from agent_view.json."},
+  )
+  inspects = [c for c in ev.execs if "ple_formats.py inspect" in c]
+  assert inspects and "find /app -maxdepth 6" in inspects[0] and (
+      "'*/submission/*'" in inspects[0]), f"format_relative: {inspects[:1]}"
+  check(ev, log_in=("format check: 1 gap(s)",
+                    "verdict: FAIL FORMAT: /app/submission/model.ifc: SCHEMA:",
+                    "phase: fix 1", "verdict: PASS"),
+        log_not_in=("phase: fix 2",), name="format_relative")
 
   # format_zip: validator findings for a model inside a delivered zip carry
   # the zip path, the member and the most common violations

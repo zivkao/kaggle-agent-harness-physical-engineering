@@ -305,6 +305,8 @@ for path in sys.argv[1:]:
 # `<deliverable>\t<what is missing>` per gap and, first, `#templates T
 # matched M`.
 TEMPLATE_PATH = "/tmp/ple_templates.py"
+# folder names deliverables go in (TEMPLATE_CHECK's OUT, `format_gaps`)
+OUT_DIRS = ("deliverables", "output", "outputs", "submission")
 TEMPLATE_CHECK = r'''
 import csv, io, json, os, re, sys, zipfile
 root = sys.argv[1]
@@ -811,6 +813,26 @@ def inspect_ifc(path, data):
              and n not in seen]
     if loose:
         show("NOT IN THE TREE", (name(n) for n in loose), cap=10)
+    # EXP-047 data-center: each IfcShapeRepresentation hung off a made-up
+    # entity no IfcProductDefinitionShape listed, so every product had
+    # Representation $ and the grader found no body to measure
+    used = set()
+    for k, a in ents.values():
+        if k in ("IFCPRODUCTDEFINITIONSHAPE", "IFCREPRESENTATIONMAP",
+                 "IFCSHAPEASPECT", "IFCMATERIALDEFINITIONREPRESENTATION"):
+            used.update(refs(a))
+    unused = [n for n, (k, _) in ents.items()
+              if k == "IFCSHAPEREPRESENTATION" and n not in used]
+    if unused:
+        show("GEOMETRY NOT ATTACHED: no IfcProductDefinitionShape lists",
+             ("IFCSHAPEREPRESENTATION #%d" % n for n in unused), cap=10)
+    # an element placed in a storey or space (IfcProduct's 7th argument)
+    bare = [name(e) for kids in contained.values() for e in dict.fromkeys(kids)
+            if len(split_args(ents.get(e, ("?", ""))[1])) > 6
+            and split_args(ents[e][1])[6] == "$"]
+    if bare:
+        show("NO GEOMETRY: contained elements with Representation $", bare,
+             cap=10)
 
 def inspect_xlsx(path, data):
     try:
@@ -1060,6 +1082,12 @@ CHECK_EXC = re.compile(
     r"|does not support .{0,120}file format|invalid literal for"
     r"|could not convert|is not a zip file",
 )
+# A FAIL line quoting code the check ran from a string (`exec`, `python3
+# -c`): the error is in the check's own code, not in any file the worker
+# wrote (EXP-047 mep-routing: `File "<string>", line 11 ... SyntaxError` went
+# to the worker 3 rounds running). Such a line goes to the gate at once,
+# without waiting for a fix round to leave it unchanged.
+CHECK_SELF = re.compile(r'File "<(?:string|stdin)>"')
 
 
 def gap_key(line):
@@ -1072,9 +1100,10 @@ def gap_key(line):
   line = re.sub(r"b'[^']*'|b\"[^\"]*\"", "b''", line.strip())
   return re.sub(r"\\x[0-9a-fA-F]{2}|0x[0-9a-fA-F]+|\d+(?:\.\d+)?", "#", line)
 GATE_EXC_REPAIR = (
-    "After a fix round these FAIL lines from your script came back word for"
-    " word, and each reads like a Python error raised inside the check"
-    " rather than a fault in the files:\n{lines}\n\nOpen the files with"
+    "These FAIL lines from your script read like a Python error raised"
+    " inside the check rather than a fault in the files (they came back word"
+    " for word after a fix round, or quote code your script ran from a"
+    " string):\n{lines}\n\nOpen the files with"
     " your tools and find where your script raises it. If the script is at"
     " fault, fix it; if the file really is at fault, keep the check but make"
     " its FAIL line say what in the file is wrong. Reply with the whole"
@@ -1809,6 +1838,7 @@ async def install_formats(session):
 FORMAT_FAULT = (
     "SYNTAX:", "SCHEMA:", "UNDEFINED references", "NOT IN THE TREE",
     "NO IfcProject", "NO DATA entities", "DOES NOT READ",
+    "GEOMETRY NOT ATTACHED", "NO GEOMETRY:",
 )
 FORMAT_NOTE = (
     "\n\nLines marked FAIL FORMAT come from `python3 /tmp/ple_formats.py"
@@ -1854,11 +1884,15 @@ def format_lines(output):
 
 
 async def format_gaps(session, named):
-  """Runs `inspect` on the named deliverables and their folders' models.
+  """Runs `inspect` on the deliverables and the models beside them.
 
-  Covers each named file (a zip's files too) and every .ifc or .dxf in a
-  named file's folder (EXP-046 mep-routing: the named file was the script,
-  the IFC it wrote sat beside it). A check that cannot run reports nothing.
+  Covers each named file (a zip's files too), every .ifc or .dxf in a named
+  file's folder (EXP-046 mep-routing: the named file was the script, the IFC
+  it wrote sat beside it), and every .ifc or .dxf in an output, outputs,
+  submission or deliverables folder under the working directory (EXP-047:
+  tasks that name `submission/model.ifc` or `output/solution.py` without a
+  leading slash left `named` empty and the check never ran). A check that
+  cannot run reports nothing.
 
   Args:
     session: Active `taskbridge.Session` connected to the task container.
@@ -1867,15 +1901,22 @@ async def format_gaps(session, named):
   Returns:
     `FAIL FORMAT` lines from `format_lines`.
   """
-  if not named:
-    return []
-  dirs = " ".join(shlex.quote(d) for d in dict.fromkeys(
-      os.path.dirname(p) for p in named))
-  files = " ".join(shlex.quote(p) for p in named)
+  models = "\\( -iname '*.ifc' -o -iname '*.dxf' \\)"
+  parts = []
+  if named:
+    parts.append("printf '%s\\n' " + " ".join(shlex.quote(p) for p in named))
+    dirs = " ".join(shlex.quote(d) for d in dict.fromkeys(
+        os.path.dirname(p) for p in named))
+    parts.append(f"find {dirs} -maxdepth 1 -type f {models}")
+  outs = " -o ".join(f"-ipath '*/{d}/*'" for d in OUT_DIRS)
+  parts.append(
+      f"find {shlex.quote(session.workdir)} -maxdepth 6 -type f {models}"
+      f" \\( {outs} \\) -not -ipath '*/template*'"
+  )
   try:
     result = await session.exec(
-        f"python3 {FORMATS_PATH} inspect {files} $(find {dirs} -maxdepth 1"
-        " -type f \\( -iname '*.ifc' -o -iname '*.dxf' \\) 2>/dev/null)",
+        "{ " + "; ".join(parts) + "; } 2>/dev/null | awk 'NF && !s[$0]++'"
+        f" | head -n 40 | xargs -r -d '\\n' python3 {FORMATS_PATH} inspect",
         timeout_sec=300,
     )
   except taskbridge.TaskError as exc:
@@ -2404,7 +2445,8 @@ async def solve(session):
       sent_keys = {gap_key(g) for g in sends}
       odd = [
           ln.strip() for ln in (verdict or "").splitlines()
-          if CHECK_EXC.search(ln) and gap_key(ln) in sent_keys
+          if CHECK_SELF.search(ln)
+          or CHECK_EXC.search(ln) and gap_key(ln) in sent_keys
       ] if verdict != "PASS" else []
       if (
           odd and gating is not None and not exc_fixed
@@ -2412,8 +2454,9 @@ async def solve(session):
       ):
         exc_fixed = True
         await session.log(safe(
-            f"gate: {len(odd)} unchanged FAIL line(s) read like the script's"
-            f" own error; asking for a fix ({odd[0][:200]})"
+            f"gate: {len(odd)} {'unchanged ' if sends else ''}FAIL line(s)"
+            f" read like the script's own error; asking for a fix"
+            f" ({odd[0][:200]})"
         ))
         gating.append({
             "role": "user",
@@ -2463,7 +2506,7 @@ async def solve(session):
       )
     # and so does a file the format helper finds a parse or schema fault in
     form = await format_gaps(session, named) if formats else []
-    if round_num == 1 and formats and named:
+    if round_num == 1 and formats:
       await session.log(f"format check: {len(form)} gap(s)")
     if missing or shape or form:
       gaps = "\n".join(
