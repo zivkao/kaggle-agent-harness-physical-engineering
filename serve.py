@@ -1059,7 +1059,8 @@ GUARD_TOTAL_MB = 1000
 # round the workdir of the best round so far is kept at BEST_SNAP (same
 # guard script); when a fix round ran after the last check, the checks run
 # once more and a worse result is rolled back to that snapshot. Worse: more
-# missing deliverables, then more format and template gaps, then more FAIL
+# missing deliverables, then (unless a deliverable is new since the best
+# round, which is never worse) more format and template gaps, then more FAIL
 # lines from the same gate script; with all equal, a deliverable gone or
 # under SHRUNK_TO of its size then (files under SHRUNK_MIN bytes aside).
 BEST_SNAP = "/tmp/ple_best_snap"
@@ -1100,9 +1101,17 @@ def worse(now, best):
       gate script (None when no script judged), and `deliverable_sizes`.
     best: The same record for the best round so far.
   """
-  a, b = (now["missing"], now["shape"]), (best["missing"], best["shape"])
-  if a != b:
-    return a > b
+  if now["missing"] != best["missing"]:
+    return now["missing"] > best["missing"]
+  # a deliverable the best round did not have: its format gaps were never
+  # counted there, so fewer gaps then is no sign of better files (EXP-049
+  # mep-routing: round 1's solution.py crashed before writing model.ifc, so
+  # it had 0 format gaps, and the rollback to it threw the IFC away)
+  if None not in (now["sizes"], best["sizes"]) and (
+      set(now["sizes"]) - set(best["sizes"])):
+    return False
+  if now["shape"] != best["shape"]:
+    return now["shape"] > best["shape"]
   if None not in (now["script"], best["script"]) and (
       now["script"] != best["script"]):
     return now["script"] > best["script"]

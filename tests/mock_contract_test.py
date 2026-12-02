@@ -1024,7 +1024,48 @@ END-ISO-10303-21;
     shutil.rmtree(tmp)
 
 
+def best_unit():
+  """Runs serve.py's `worse` on records of checked rounds.
+
+  A round that has a deliverable the best round lacked is never worse, even
+  with more format gaps (EXP-049 mep-routing: round 1 crashed before writing
+  model.ifc, so its 0 gaps beat the later IFC and the rollback lost it).
+  """
+  import ast
+  here = os.path.dirname(os.path.abspath(__file__))
+  tree = ast.parse(open(os.path.join(here, "..", "serve.py")).read())
+  keep = {"SHRUNK_TO", "SHRUNK_MIN", "shrunk", "worse"}
+  nodes = [
+      n for n in tree.body
+      if getattr(n, "name", "") in keep or isinstance(n, ast.Assign)
+      and getattr(n.targets[0], "id", "") in keep
+  ]
+  ns = {}
+  exec(compile(ast.Module(body=nodes, type_ignores=[]), "serve.py", "exec"),
+       ns)
+  worse = ns["worse"]
+
+  def rec(missing, shape, script, sizes):
+    return {"missing": missing, "shape": shape, "script": script,
+            "sizes": sizes}
+
+  py = {"/w/output/solution.py": 3000}
+  both = dict(py, **{"/w/output/model.ifc": 90000})
+  assert not worse(rec(0, 1, None, both), rec(0, 0, 1, py)), (
+      "best_unit: a new deliverable with format gaps counted as worse")
+  assert worse(rec(0, 2, None, both), rec(0, 1, None, both)), (
+      "best_unit: more format gaps on the same files not worse")
+  assert worse(rec(1, 0, None, both), rec(0, 3, None, py)), (
+      "best_unit: a missing deliverable not worse")
+  assert worse(rec(0, 1, None, None), rec(0, 0, 1, py)), (
+      "best_unit: unknown sizes should fall back to the gap counts")
+  assert worse(rec(0, 0, 0, {"/w/output/solution.py": 900}),
+               rec(0, 0, 0, py)), "best_unit: shrunk file not worse"
+  print("best_unit: ok")
+
+
 async def main():
+  best_unit()
   guard_unit()
   files_unit()
   templates_unit()
