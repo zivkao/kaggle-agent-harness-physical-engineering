@@ -169,6 +169,19 @@ NEXT_STEPS = re.compile(
     r"^\W*(?:next steps?|remaining (?:steps|work)|still to do)\b", re.I | re.M
 )
 MAX_PUSHES = 2
+# A write word for word the same as the call just before it, past
+# MAX_REPEATS in a row, is not run (EXP-048 mep-routing: near its context
+# limit the worker wrote the same 1008-byte fragment over solution.py about
+# 40 times running, then left the fragment as the deliverable). Only writes:
+# the same command or read run again can see something new (a poll).
+MAX_REPEATS = 2
+REPEAT_TOOLS = ("write_file",)
+REPEATED = (
+    "Not run: this call is word for word the same as your last {n} calls,"
+    " which already ran, so it would change nothing. Do something different:"
+    " write the whole file, run it and check its output, or reply with your"
+    " summary if the work is done."
+)
 UNFINISHED = (
     "You described work that is still to do instead of doing it. Do it now"
     " with your tools, and reply without a tool call only once it is done."
@@ -1034,12 +1047,66 @@ for ext in (".json", ".tar"):  # a snapshot is used once
 lost = [p for p in changed if p not in kept]
 if added or changed:
   note = f", could not restore {len(lost)} (too big): {lost[:3]}"
-  print(f"undid the check's writes under {root}: removed {len(added)} new"
+  print(f"undid writes under {root} since the snapshot: removed {len(added)} new"
         f" file(s), restored {len(back)} changed or deleted"
         + (note if lost else "") + f"; e.g. {(added + changed)[:3]}")
 '''
 GUARD_FILE_MB = 50
 GUARD_TOTAL_MB = 1000
+# A late fix round can leave the deliverables worse than an earlier round
+# did (EXP-048 mep-routing: gate 1 found 2 gaps in a 5 KB solution.py; the
+# last fix round left a 1.4 KB fragment that wrote nothing). Before each fix
+# round the workdir of the best round so far is kept at BEST_SNAP (same
+# guard script); when a fix round ran after the last check, the checks run
+# once more and a worse result is rolled back to that snapshot. Worse: more
+# missing deliverables, then more format and template gaps, then more FAIL
+# lines from the same gate script; with all equal, a deliverable gone or
+# under SHRUNK_TO of its size then (files under SHRUNK_MIN bytes aside).
+BEST_SNAP = "/tmp/ple_best_snap"
+SHRUNK_TO = 0.4
+SHRUNK_MIN = 200
+FINAL_CHECK_SEC = 90  # the final check needs this much time left
+
+
+def shrunk(best, now):
+  """Lists the deliverables gone or under `SHRUNK_TO` of their best size.
+
+  Args:
+    best: The best round's record (see `worse`).
+    now: The current record.
+  """
+  if best["sizes"] is None or now["sizes"] is None:
+    return []
+  return [
+      p for p, size in best["sizes"].items()
+      if size >= SHRUNK_MIN and now["sizes"].get(p, 0) < SHRUNK_TO * size
+  ]
+
+
+def fail_count(verdict):
+  """Counts a check verdict's gap lines (0 for PASS or nothing)."""
+  text = (verdict or "").strip()
+  if text.strip("*_. \r\n\t").upper() in ("", "PASS"):
+    return 0
+  return sum(1 for line in text.splitlines() if line.strip())
+
+
+def worse(now, best):
+  """Says whether the deliverables now are worse than at the best round.
+
+  Args:
+    now: `{"missing": n, "shape": n, "script": n or None, "sizes": {...}}`:
+      missing deliverables, format and template gaps, FAIL lines from the
+      gate script (None when no script judged), and `deliverable_sizes`.
+    best: The same record for the best round so far.
+  """
+  a, b = (now["missing"], now["shape"]), (best["missing"], best["shape"])
+  if a != b:
+    return a > b
+  if None not in (now["script"], best["script"]) and (
+      now["script"] != best["script"]):
+    return now["script"] > best["script"]
+  return bool(shrunk(best, now))
 # lines of a crashed gate script's output sent back in its repair turn
 GATE_CRASH_LINES = 15
 # sent once when the gate's script ran but gave no verdict (EXP-028 #3/#4:
@@ -1728,7 +1795,7 @@ def gate_why(reply):
   return "ok"
 
 
-async def guard(session, mode):
+async def guard(session, mode, snap="", tag="check guard"):
   """Snapshots the workdir ("save") or undoes changes since then ("restore").
 
   Skipped when the workdir is the container root. A guard that fails is
@@ -1738,6 +1805,8 @@ async def guard(session, mode):
     session: Active `taskbridge.Session` connected to the task container.
     mode: "save" before the check roles run, "restore" after them (only
       after a save that succeeded).
+    snap: Snapshot path without extension; empty for the check guard's own.
+    tag: What the log lines start with.
 
   Returns:
     Whether the command ran and exited 0.
@@ -1745,21 +1814,56 @@ async def guard(session, mode):
   root = session.workdir.rstrip("/")
   if not root:
     return False
+  env = f"PLE_GUARD_SNAP={shlex.quote(snap)} " if snap else ""
   try:
     if mode == "save":
       await session.write_file(GUARD_PATH, GUARD)
     result = await session.exec(
-        f"python3 {GUARD_PATH} {shlex.quote(root)} {mode}"
+        f"{env}python3 {GUARD_PATH} {shlex.quote(root)} {mode}"
         f" {GUARD_FILE_MB} {GUARD_TOTAL_MB}",
         timeout_sec=300,
     )
   except taskbridge.TaskError as exc:
-    await session.log(safe(f"check guard: {mode} failed ({str(exc)[:200]})"))
+    await session.log(safe(f"{tag}: {mode} failed ({str(exc)[:200]})"))
     return False
   out = (result["output"] or "").strip()
   if out:
-    await session.log(safe(f"check guard: {out[:600]}"))
+    await session.log(safe(f"{tag}: {out[:600]}"))
   return result.get("exit_code") == 0
+
+
+async def deliverable_sizes(session, named):
+  """Returns `{path: bytes}` for the deliverables as they are now.
+
+  Covers the named files and every file in an output, outputs, submission or
+  deliverables folder under the working directory (templates aside), as
+  `format_gaps` does. A listing that cannot run returns None.
+
+  Args:
+    session: Active `taskbridge.Session` connected to the task container.
+    named: Absolute paths from `named_files`.
+  """
+  outs = " -o ".join(f"-ipath '*/{d}/*'" for d in OUT_DIRS)
+  parts = [
+      f"find {shlex.quote(session.workdir)} -maxdepth 6 -type f \\( {outs} \\)"
+      " -not -ipath '*/template*' -printf '%s\\t%p\\n'"
+  ]
+  if named:
+    parts.insert(0, "find " + " ".join(shlex.quote(p) for p in named)
+                 + " -maxdepth 0 -type f -printf '%s\\t%p\\n'")
+  try:
+    result = await session.exec(
+        "{ " + "; ".join(parts) + "; } 2>/dev/null | head -n 2000",
+        timeout_sec=120,
+    )
+  except taskbridge.TaskError:
+    return None
+  sizes = {}
+  for line in (result.get("output") or "").splitlines():
+    size, _, path = line.partition("\t")
+    if size.isdigit() and path:
+      sizes[path] = int(size)
+  return sizes
 
 
 def named_files(task):
@@ -2107,6 +2211,7 @@ async def agent(session, messages, tools, until, final=False):
   nudges, head, waits = 0, "", iter(RETRY_WAITS)
   pushes = 0  # replies sent back for announcing work instead of doing it
   boost = 1  # 2 once a reply ran out of budget while reasoning
+  last_call, repeats = None, 0  # the previous tool call and its run of copies
   while True:
     left = session.time_left()  # None when the task has no time limit
     wrap_up = left is not None and left < until
@@ -2273,7 +2378,16 @@ async def agent(session, messages, tools, until, final=False):
               f" {call['function']['arguments'][:200]}"
           )
       )
-      content = await run_tool(session, call["function"])
+      key = (call["function"]["name"], call["function"]["arguments"])
+      repeats = repeats + 1 if key == last_call else 0
+      last_call = key
+      if repeats >= MAX_REPEATS and key[0] in REPEAT_TOOLS:
+        await session.log(
+            f"write repeats the last {repeats} word for word; not run"
+        )
+        content = REPEATED.format(n=repeats)
+      else:
+        content = await run_tool(session, call["function"])
       messages.append(
           {"role": "tool", "tool_call_id": call["id"], "content": content}
       )
@@ -2373,6 +2487,8 @@ async def solve(session):
   run_fixed = False  # check_script already had its runtime repair turn
   exc_fixed = False  # the gate already had its CHECK_EXC repair turn
   sends = {}  # gap line -> times sent to a fix round
+  best, best_round, best_summary = None, 0, ""  # see BEST_SNAP
+  fixed_after = False  # a fix round ran after the last check
   for round_num in range(1, MAX_FIX_ROUNDS + 1):
     if not time_for(until(CHECK_SHARE / 2)):
       break
@@ -2380,6 +2496,7 @@ async def solve(session):
     # the check roles may not change the deliverables: whatever they write
     # under the workdir is undone before the verdict reaches the fix round
     saved = await guard(session, "save")
+    by_script = True  # the verdict comes from check_script, not the verifier
     try:
       if check_script is None and time_for(until(CHECK_SHARE / 4)):
         # EXP-029: seven gate scripts looked for `output/submission.zip`
@@ -2479,6 +2596,7 @@ async def solve(session):
           check_script = None
         if not time_for(until(CHECK_SHARE / 2)):
           break
+        by_script = False
         await session.log(f"phase: verify {round_num}")
         review = (
             f"## Task\n{task}\n\n## Plan\n{plan}\n\n## The engineer's"
@@ -2493,6 +2611,8 @@ async def solve(session):
     finally:
       if saved:
         await guard(session, "restore")
+    script_n = fail_count(verdict) if by_script else None
+    fixed_after = False  # this round checks what every fix round wrote
     # a named file that is missing or does not open fails the round whatever
     # the check said
     missing = await missing_files(session, named)
@@ -2549,6 +2669,13 @@ async def solve(session):
     verdict = "\n".join(gaps)
     for g in gaps:
       sends[g] = sends.get(g, 0) + 1
+    # keep this round's files if no earlier round was better (a tie keeps
+    # the newer)
+    now = {"missing": len(missing), "shape": len(shape) + len(form),
+           "script": script_n, "sizes": await deliverable_sizes(session, named)}
+    if (best is None or not worse(now, best)) and await guard(
+        session, "save", BEST_SNAP, "best version"):
+      best, best_round, best_summary = now, round_num, summary
     await session.log(f"phase: fix {round_num}")
     note = UNCHANGED_NOTE.format(lines="\n".join(resent)) if resent else ""
     if OFFICE_BROKE.search(verdict):
@@ -2568,6 +2695,44 @@ async def solve(session):
         await agent(session, work, TOOLS + extra, WRAP_UP_SEC, final=True)
         or summary
     )
+    fixed_after = True
+  left = session.time_left()
+  if best is not None and fixed_after and (
+      left is None or left > FINAL_CHECK_SEC):
+    # the last fix round was never checked: check it now, and roll back to
+    # the best round's files if it made them worse
+    script_n = None
+    if best["script"] is not None and check_script is not None:
+      saved = await guard(session, "save")
+      try:
+        final_verdict, _ = await gate_run(session, check_script)
+      finally:
+        if saved:
+          await guard(session, "restore")
+      script_n = None if final_verdict is None else fail_count(final_verdict)
+    _, _, shape = await template_gaps(session, named)
+    now = {
+        "missing": len(await missing_files(session, named)),
+        "shape": len(shape) + len(
+            await format_gaps(session, named) if formats else []),
+        "script": script_n,
+        "sizes": await deliverable_sizes(session, named),
+    }
+    gone = shrunk(best, now)
+    await session.log(safe(
+        f"final check: {now['missing']} missing, {now['shape']} format or"
+        f" template gap(s), {now['script']} script FAIL line(s); best round"
+        f" {best_round}: {best['missing']}, {best['shape']}, {best['script']}"
+        + (f"; shrunk or gone: {', '.join(gone[:3])}" if gone else "")
+    ))
+    if worse(now, best):
+      if await guard(session, "restore", BEST_SNAP, "best version"):
+        await session.log(
+            f"best version: the last fix round made the files worse; rolled"
+            f" back to round {best_round}"
+        )
+        summary = best_summary or summary
+        session.final_message = summary
   return summary or session.final_message
 
 

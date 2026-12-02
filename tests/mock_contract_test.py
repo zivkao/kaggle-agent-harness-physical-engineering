@@ -148,6 +148,18 @@ class MockModel(BaseHTTPRequestHandler):
           return {"role": "assistant",
                   "content": "summary: saved /app/out.txt as asked"}
         call -= 1  # then as clean, once asked for the file
+      if case == "repeat_write":  # EXP-048 mep: one write sent again and again
+        if call <= 4:
+          if "word for word the same" in last:
+            MockModel.flags["repeat_notes"] = MockModel.flags.get(
+                "repeat_notes", 0) + 1
+          return self.tool(
+              "write_file", {"path": "/app/out.txt", "content": "hi\n"}
+          )
+        if "word for word the same" in last:
+          MockModel.flags["repeat_notes"] = MockModel.flags.get(
+              "repeat_notes", 0) + 1
+        return {"role": "assistant", "content": "summary: /app/out.txt written"}
       if case == "args_cut" and call == 1:  # a long file through a call
         return self.tool(
             "write_file", {"path": "/app/out.txt", "content": "x" * 30000}
@@ -345,6 +357,8 @@ class Evaluator:
     self.n_tmpl = 0  # template comparisons (own counter)
     self.n_fmt = 0  # harness format checks (own counter)
     self.guards = []  # check-guard commands (save / restore), not counted
+    self.best_guards = []  # best-version snapshot commands, not counted
+    self.n_size = 0  # deliverable size listings (own counter)
     self.named = []  # named-file checks and what each reported missing
 
   async def handle(self, ws):
@@ -381,14 +395,33 @@ class Evaluator:
         self.execs.append(cmd)
         if "ple_guard.py" in cmd:
           # the check guard runs outside the fault-injection counters; a
-          # restore reports what $guard_out says the check had changed
-          self.guards.append(cmd.split()[3])
-          restore = cmd.split()[3] == "restore"
+          # restore reports what $guard_out says the check had changed. The
+          # best-version snapshot (PLE_GUARD_SNAP=...best...) is kept apart.
+          words = cmd.split()
+          at = next(i for i, w in enumerate(words) if w.endswith("ple_guard.py"))
+          mode = words[at + 2]
+          best = "ple_best_snap" in cmd
+          (self.best_guards if best else self.guards).append(mode)
+          out = self.cfg.get("best_out" if best else "guard_out", "")
           await ws.send(json.dumps({
               "type": "result",
               "id": message["id"],
               "exit_code": 0,
-              "output": self.cfg.get("guard_out", "") if restore else "",
+              "output": out if mode == "restore" else "",
+              "truncated": False,
+              "timed_out": False,
+          }))
+          continue
+        if "-printf '%s" in cmd:
+          # the deliverable size listing; scripted per call from $size_outs
+          outs = self.cfg.get("size_outs") or [""]
+          out = outs[min(self.n_size, len(outs) - 1)]
+          self.n_size += 1
+          await ws.send(json.dumps({
+              "type": "result",
+              "id": message["id"],
+              "exit_code": 0,
+              "output": out,
               "truncated": False,
               "timed_out": False,
           }))
@@ -1299,11 +1332,11 @@ async def main():
       "check_guard", {"MOCK_CASE": "fix_round"},
       {"gate_outs": ["FAIL g1: out.txt needs a trailing newline",
                      "PASS g1"],
-       "guard_out": "undid the check's writes under /app: removed 1 new"
+       "guard_out": "undid writes under /app since the snapshot: removed 1 new"
                     " file(s), restored 1 changed or deleted"},
   )
   assert ev.guards == ["save", "restore"] * 2, f"check_guard: {ev.guards}"
-  check(ev, log_in=("check guard: undid the check's writes under /app",
+  check(ev, log_in=("check guard: undid writes under /app since the snapshot",
                     "phase: fix 1"), name="check_guard")
 
   # gate_fence: a gate script holding "```" inside a string is taken whole
@@ -1501,6 +1534,59 @@ async def main():
                     "verdict: FAIL FORMAT: /app/submission/model.ifc: SCHEMA:",
                     "phase: fix 1", "verdict: PASS"),
         log_not_in=("phase: fix 2",), name="format_relative")
+
+  # best_rollback: round 1 has the fewest FAIL lines; every later round is
+  # worse and so is the unchecked last fix round, so the final check rolls
+  # the workdir back to round 1's snapshot (EXP-048 mep-routing)
+  outs = ["FAIL a1"] + [f"FAIL a{i}\nFAIL b{i}" for i in range(2, 6)] + [
+      "FAIL a6\nFAIL b6\nFAIL c6"]
+  ev, _ = await run_case(
+      "best_rollback", {"MOCK_CASE": "clean"},
+      {"gate_outs": outs, "best_out": "undid writes under /app since the"
+       " snapshot: removed 1 new file(s)"},
+  )
+  assert ev.best_guards == ["save", "restore"], (
+      f"best_rollback: {ev.best_guards}")
+  check(ev, log_in=("phase: fix 5", "final check: 0 missing, 0 format or"
+                    " template gap(s), 3 script FAIL line(s); best round 1:"
+                    " 0, 0, 1", "rolled back to round 1"),
+        name="best_rollback")
+
+  # best_keep: the last fix round leaves the files better than any checked
+  # round; nothing is rolled back (ties and better rounds replace the best)
+  outs = ["FAIL a1\nFAIL b1"] + [f"FAIL a{i}" for i in range(2, 6)] + [
+      "PASS scripted-ok"]
+  ev, _ = await run_case(
+      "best_keep", {"MOCK_CASE": "clean"}, {"gate_outs": outs},
+  )
+  assert ev.best_guards == ["save"] * 5, f"best_keep: {ev.best_guards}"
+  check(ev, log_in=("final check: 0 missing, 0 format or template gap(s),"
+                    " 0 script FAIL line(s); best round 5"),
+        log_not_in=("rolled back",), name="best_keep")
+
+  # best_shrunk: the counts tie, but the last fix round cut a deliverable to
+  # a fragment of its size (EXP-048 mep: 5 KB solution.py -> 1.4 KB)
+  outs = [f"FAIL a{i}" for i in range(1, 7)]
+  ev, _ = await run_case(
+      "best_shrunk", {"MOCK_CASE": "clean"},
+      {"gate_outs": outs,
+       "size_outs": ["5141\t/app/output/solution.py\n90\t/app/output/x.txt"]
+       * 5 + ["1383\t/app/output/solution.py\n10\t/app/output/x.txt"]},
+  )
+  assert ev.best_guards == ["save"] * 5 + ["restore"], (
+      f"best_shrunk: {ev.best_guards}")
+  check(ev, log_in=("shrunk or gone: /app/output/solution.py",
+                    "rolled back to round 5"),
+        log_not_in=("x.txt",), name="best_shrunk")
+
+  # repeat_write: the third identical write in a row and after are not run;
+  # the worker is told so and moves on
+  ev, _ = await run_case("repeat_write", {"MOCK_CASE": "repeat_write"}, {})
+  assert MockModel.flags.get("repeat_notes") == 2, (
+      f"repeat_write: notes {MockModel.flags.get('repeat_notes')}")
+  check(ev, log_in=("write repeats the last 2 word for word; not run",
+                    "write repeats the last 3 word for word; not run",
+                    "verdict: PASS"), name="repeat_write")
 
   # format_zip: validator findings for a model inside a delivered zip carry
   # the zip path, the member and the most common violations
