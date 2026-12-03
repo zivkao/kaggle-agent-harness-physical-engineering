@@ -545,7 +545,7 @@ FORMATS_TOOL = r'''
   python3 /tmp/ple_formats.py inspect FILE...       what each file holds
   python3 /tmp/ple_formats.py start TEMPLATE OUT    begin OUT from TEMPLATE
 """
-import io, json, os, re, shutil, sys, tempfile, zipfile
+import importlib.util, io, json, os, re, shutil, sys, tempfile, zipfile
 from collections import Counter
 
 def show(label, items, cap=25):
@@ -634,6 +634,9 @@ def gist(msg, attr):
     # a validator message is "On instance:\n <the instance>\n ^^^\n<what is
     # wrong>" or "With attribute:\n <attribute ...>\nValue:\n <value>\nNot
     # valid"; keep what is wrong, without the echoed instance or value
+    if "Violated by" in msg:  # an EXPRESS WHERE rule: name it first
+        rule = " ".join(msg.split("Violated by")[0].split())
+        return ("rule %s violated: %s" % (attr or "?", rule))[:160]
     keep, skip = [], False
     for line in (l.strip() for l in msg.splitlines()):
         if not line or set(line) <= set("^ "):
@@ -663,8 +666,17 @@ def validate(path):
     try:
         model = ifcopenshell.open(path)
         if hasattr(v, "json_logger"):
+            # EXP-051 mep-routing: 128 WHERE-rule violations (USERDEFINED
+            # without ObjectType) failed the grader while the plain check
+            # found none; the rule check needs pytest's assertion module
             log = v.json_logger()
-            v.validate(model, log)
+            try:
+                if importlib.util.find_spec("_pytest") is None:
+                    raise ImportError("no _pytest")
+                v.validate(model, log, express_rules=True)
+            except Exception:
+                log = v.json_logger()
+                v.validate(model, log)
             found = []
             for s in log.statements:
                 if not isinstance(s, dict):
@@ -770,6 +782,66 @@ def inspect_ifc(path, data):
             if kind != "IFCUNITASSIGNMENT":
                 print("  SCHEMA: IFCPROJECT #%d UnitsInContext (9th argument) is %s,"
                       " not an IfcUnitAssignment" % (n, kind))
+    # EXP-051 mep-routing: 128 racks as IfcFurniture .USERDEFINED. with no
+    # ObjectType broke the CorrectPredefinedType rule and the grader's
+    # validation; an occurrence names it in ObjectType (5th argument), a type
+    # object (IFC...TYPE) in ElementType (9th)
+    no_name = []
+    for n, (k, a) in ents.items():
+        f = split_args(a)
+        if ".USERDEFINED." in (x.strip() for x in f):
+            at = 8 if k.endswith("TYPE") else 4
+            if len(f) > at and f[at].strip() == "$":
+                no_name.append("%s #%d" % (k, n))
+    if no_name:
+        show("SCHEMA: PredefinedType .USERDEFINED. needs ObjectType (types:"
+             " ElementType) set", no_name, cap=10)
+    # EXP-051 data-center (no ifcopenshell in its container): GlobalIds like
+    # 'p_id', integer coordinates and shapes with no placement, which the
+    # grader could not turn into bodies; each is an IFC4 schema error
+    # EXP-052 data-center: `(#id_context)` for a reference, buildings whose
+    # Representation was the IfcShapeRepresentation itself ("cannot be cast
+    # to IfcProductRepresentation"), GlobalIds starting with S or V
+    shapes = ("IFCPRODUCTDEFINITIONSHAPE", "IFCSHAPEREPRESENTATION",
+              "IFCTOPOLOGYREPRESENTATION")
+    gid, ints, unplaced, named, direct = [], [], [], [], []
+    for n, (k, a) in ents.items():
+        f = split_args(a)
+        rooted = k.startswith("IFCREL") or (
+            len(f) >= 5 and f[0].startswith("'")
+            and (f[1] == "$" or f[1].startswith("#"))
+            and not (k.startswith(("IFCPROPERTY", "IFCQUANTITY"))
+                     and k != "IFCPROPERTYSET"))
+        if rooted and f and not re.match(r"^'[0-3][0-9A-Za-z_$]{21}'$", f[0]):
+            gid.append("%s #%d %s" % (k, n, f[0][:30]))
+        if k in ("IFCCARTESIANPOINT", "IFCDIRECTION",
+                 "IFCCARTESIANPOINTLIST2D", "IFCCARTESIANPOINTLIST3D") and (
+                re.search(r"[(,]\s*[-+]?\d+\s*(?=[,)])", a)):
+            ints.append("%s #%d" % (k, n))
+        bare = re.sub(r"'(?:[^']|'')*'", "''", a)
+        for word in re.findall(r"#(?!\d)\w+", bare):
+            named.append("%s #%d %s" % (k, n, word))
+        rep = ents.get(refs(f[6])[0], ("",))[0] if len(f) > 6 and refs(
+            f[6]) and f[6].startswith("#") else ""
+        if rep in shapes and f[5].strip() == "$":
+            unplaced.append("%s #%d %s" % (k, n, f[2]))
+        if rep in shapes[1:]:
+            direct.append("%s #%d %s -> %s %s" % (k, n, f[2], rep, f[6]))
+    if named:
+        show("SYNTAX: a reference must be # and a number", named, cap=10)
+    if direct:
+        show("SCHEMA: Representation (7th argument) must be an"
+             " IFCPRODUCTDEFINITIONSHAPE($,$,(<shape>)), not the shape itself",
+             direct, cap=10)
+    if gid:
+        show("SCHEMA: GlobalId must be 22 characters of 0-9 A-Z a-z _ $,"
+             " the first 0-3", gid, cap=10)
+    if ints:
+        show("SCHEMA: REAL coordinates written as integers (write 170. not"
+             " 170)", ints, cap=10)
+    if unplaced:
+        show("SCHEMA: shape (Representation) but ObjectPlacement $", unplaced,
+             cap=10)
     validate(path)
     kinds = Counter(k for k, _ in ents.values())
     show("by class", ("%s=%d" % kv for kv in kinds.most_common(30)), cap=30)
@@ -1958,6 +2030,112 @@ FORMAT_NOTE = (
     " inspect <file>`: fix the file (or the script that writes it), then run"
     " inspect on it again until those lines are gone."
 )
+# EXP-050 mep-routing: five fix rounds got the same FAIL FORMAT (IfcPropertySet
+# with no GlobalId and one property where a list goes) because the worker
+# built property sets with `create_entity`; EXP-049 called API functions that
+# do not exist. Each hint is a generic IFC4 fact matched on the FAIL FORMAT
+# lines of an .ifc file, sent with at most IFC_HINT_SENDS fix rounds. The
+# ifcopenshell 0.8 calls were run together and validate with 0 violations.
+IFC_HINT_SENDS = 2
+IFC_HINT_HEAD = (
+    "\n\nHow to write what these IFC lines ask for (ifcopenshell 0.8; check"
+    " `python3 -c 'import ifcopenshell'` first -- without it, write the STEP"
+    " text as shown). `import ifcopenshell.api` alone does not load the"
+    " modules below; import each one: `import ifcopenshell, ifcopenshell.guid,"
+    " ifcopenshell.api.root, ifcopenshell.api.unit, ifcopenshell.api.context,"
+    " ifcopenshell.api.aggregate, ifcopenshell.api.spatial,"
+    " ifcopenshell.api.geometry, ifcopenshell.api.pset`."
+)
+IFC_HINTS = (
+    (re.compile(r"IfcPropertySet|HasProperties", re.I),
+     "- Property sets: `pset = ifcopenshell.api.pset.add_pset(model,"
+     " product=element, name='Pset_Name')` then"
+     " `ifcopenshell.api.pset.edit_pset(model, pset=pset,"
+     " properties={'Key': value})`; this makes the GlobalId, the property"
+     " list and the IfcRelDefinesByProperties link. STEP:"
+     " `#9=IFCPROPERTYSET('<22-char GlobalId>',$,'Pset_Name',$,(#7,#8));`"
+     " -- HasProperties is a list even with one property."),
+    (re.compile(r"USERDEFINED|CorrectPredefinedType", re.I),
+     "- PredefinedType USERDEFINED needs the name of the kind: set"
+     " `element.ObjectType = 'Rack'` on an occurrence (STEP: 5th argument,"
+     " e.g. `IFCFURNITURE('<GlobalId>',$,'R1',$,'Rack',#20,#30,$,"
+     ".USERDEFINED.)`) or `type_obj.ElementType = 'Rack'` on a type object"
+     " (9th argument); or use a listed enum value instead of USERDEFINED."),
+    (re.compile(r"GlobalId|OwnerHistory", re.I),
+     "- Products, spatial elements, relationships and property sets need a"
+     " unique 22-character GlobalId: create them with"
+     " `ifcopenshell.api.root.create_entity(model, ifc_class='IfcDuctSegment',"
+     " name='D1')`, or pass `GlobalId=ifcopenshell.guid.new()` to"
+     " `model.create_entity`. Without ifcopenshell: `'0' + ''.join(random"
+     ".choice('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+     "_$') for _ in range(21))` (first character 0-3), one per entity."),
+    (re.compile(r"written as integers", re.I),
+     "- STEP REAL values need a decimal point: `IFCCARTESIANPOINT((170.,190.,"
+     "0.))`, `IFCDIRECTION((0.,0.,1.))`; when formatting numbers in Python use"
+     " `repr(float(x))` or `'%.6f' % x`, never `str(int)`."),
+    (re.compile(r"not optional|wrong argument count", re.I),
+     "- `model.create_entity('IfcCircleProfileDef', ProfileType='AREA',"
+     " Radius=0.2)` takes IFC attribute names (PascalCase; a wrong name raises)"
+     " and every attribute that is not optional must be set. List them:"
+     " `[(a.name(), a.optional()) for a in ifcopenshell.ifcopenshell_wrapper"
+     ".schema_by_name('IFC4').declaration_by_name('IfcCircleProfileDef')"
+     ".all_attributes()]`. In STEP each class takes exactly its attribute"
+     " count; write `$` for an unset optional one."),
+    (re.compile(r"UnitsInContext|IfcUnitAssignment|IfcSIUnit|no_length_unit|"
+                r"RepresentationContext", re.I),
+     "- Project setup: `project = ifcopenshell.api.root.create_entity(model,"
+     " ifc_class='IfcProject', name='P')`, `ifcopenshell.api.unit.assign_unit"
+     "(model)` (millimetre, m2, m3), `ctx = ifcopenshell.api.context"
+     ".add_context(model, context_type='Model')` and `body = ifcopenshell.api"
+     ".context.add_context(model, context_type='Model', context_identifier="
+     "'Body', target_view='MODEL_VIEW', parent=ctx)`."),
+    (re.compile(r"NOT IN THE TREE|NO IfcProject|RelatedObjects|"
+                r"RelatedElements", re.I),
+     "- Spatial tree: `ifcopenshell.api.aggregate.assign_object(model,"
+     " products=[site], relating_object=project)` (likewise building in site,"
+     " storey in building) and `ifcopenshell.api.spatial.assign_container"
+     "(model, products=[element], relating_structure=storey)`."),
+    (re.compile(r"GEOMETRY NOT ATTACHED|NO GEOMETRY|IfcAxis2Placement|"
+                r"IfcProfileDef|Representation|ObjectPlacement", re.I),
+     "- Geometry: `ifcopenshell.api.geometry.edit_object_placement(model,"
+     " product=element, matrix=m4x4)` (numpy 4x4, metres), then `rep ="
+     " ifcopenshell.api.geometry.add_profile_representation(model,"
+     " context=body, profile=profile, depth=length)` and"
+     " `ifcopenshell.api.geometry.assign_representation(model,"
+     " product=element, representation=rep)`. A product with a shape needs an"
+     " ObjectPlacement (STEP: 6th argument, e.g. `#40=IFCLOCALPLACEMENT($,#9);`"
+     " referenced from it), and its Representation (7th argument) is an"
+     " `IFCPRODUCTDEFINITIONSHAPE($,$,(#shape))` that lists the"
+     " IFCSHAPEREPRESENTATION, never the shape itself."),
+    (re.compile(r"must be # and a number", re.I),
+     "- STEP references are `#` and a number (`#12`), never a name like"
+     " `#id_context`: number every entity with a counter as you write it and"
+     " keep those numbers in a dict to refer back."),
+)
+
+
+def ifc_hints(verdict, sent):
+  """Picks the IFC hints that the verdict's FAIL FORMAT lines call for.
+
+  Args:
+    verdict: The gap lines sent to this fix round.
+    sent: Hint index -> times sent so far; updated in place.
+
+  Returns:
+    `IFC_HINT_HEAD` and the matching hints, or "" when none is left to send.
+  """
+  lines = "\n".join(
+      ln for ln in verdict.splitlines()
+      if ln.startswith("FAIL FORMAT:") and ".ifc" in ln.lower()
+  )
+  if not lines:
+    return ""
+  picked = []
+  for i, (pattern, hint) in enumerate(IFC_HINTS):
+    if pattern.search(lines) and sent.get(i, 0) < IFC_HINT_SENDS:
+      sent[i] = sent.get(i, 0) + 1
+      picked.append(hint)
+  return IFC_HINT_HEAD + "\n" + "\n".join(picked) if picked else ""
 
 
 def format_lines(output):
@@ -2496,6 +2674,7 @@ async def solve(session):
   run_fixed = False  # check_script already had its runtime repair turn
   exc_fixed = False  # the gate already had its CHECK_EXC repair turn
   sends = {}  # gap line -> times sent to a fix round
+  hint_sends = {}  # IFC_HINTS index -> times sent (see ifc_hints)
   best, best_round, best_summary = None, 0, ""  # see BEST_SNAP
   fixed_after = False  # a fix round ran after the last check
   for round_num in range(1, MAX_FIX_ROUNDS + 1):
@@ -2690,7 +2869,7 @@ async def solve(session):
     if OFFICE_BROKE.search(verdict):
       note += OFFICE_HINT
     if "FAIL FORMAT:" in verdict:
-      note += FORMAT_NOTE
+      note += FORMAT_NOTE + ifc_hints(verdict, hint_sends)
     work.append({
         "role": "user",
         "content": (

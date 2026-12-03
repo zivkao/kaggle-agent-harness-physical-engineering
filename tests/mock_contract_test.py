@@ -1011,15 +1011,81 @@ END-ISO-10303-21;
     loose = run("inspect", p("loose.ifc"))
     assert ("GEOMETRY NOT ATTACHED: no IfcProductDefinitionShape lists:"
             " IFCSHAPEREPRESENTATION #19\n") in loose, loose
+    # EXP-051 mep-routing: USERDEFINED racks with no ObjectType (the
+    # CorrectPredefinedType rule); a type object needs ElementType instead
+    open(p("userdef.ifc"), "w").write(ifc.replace(
+        "#8=IFCFURNITURE('0h',$,'Rack 1',$,'Rack',$,$,$,$);",
+        "#8=IFCFURNITURE('0h',$,'Rack 1',$,$,$,$,$,.USERDEFINED.);\n"
+        "#30=IFCFURNITURE('0n',$,'Rack 2',$,'Rack',$,$,$,.USERDEFINED.);\n"
+        "#31=IFCFURNITURETYPE('0o',$,'RT',$,$,$,$,$,$,$,.USERDEFINED.);"))
+    userdef = run("inspect", p("userdef.ifc"))
+    assert ("SCHEMA: PredefinedType .USERDEFINED. needs ObjectType (types:"
+            " ElementType) set: IFCFURNITURE #8, IFCFURNITURETYPE #31\n"
+            ) in userdef, userdef
+    assert "USERDEFINED" not in out, out
+    # EXP-051 data-center (container without ifcopenshell): short GlobalIds,
+    # integer coordinates, a shape with no placement; the 22-character id,
+    # the REAL point and the placed product pass
+    dc = """ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('p_id',$,'P',$,$,$,$,$,$);
+#2=IFCSITE('0aBcDeFgHiJkLmNoPqRs_$',$,'S',$,$,#9,$,$,$,$,$,$,$,$);
+#3=IFCCARTESIANPOINT((170,190,0.));
+#4=IFCCARTESIANPOINT((0.,1.0E-05,-2.));
+#5=IFCCARTESIANPOINTLIST2D(((170.,190.),(230,190.)));
+#6=IFCPRODUCTDEFINITIONSHAPE($,$,(#7));
+#8=IFCBUILDING('2aBcDeFgHiJkLmNoPqRs_$',$,'DH_P1',$,$,$,#6,$,$,$,$,$);
+#10=IFCBUILDING('3aBcDeFgHiJkLmNoPqRs_$',$,'DH_P2',$,$,#9,#6,$,$,$,$,$);
+#11=IFCPROPERTYSINGLEVALUE('Length',$,IFCREAL(4.),$);
+#12=IFCSHAPEREPRESENTATION(#13,'Body','SweptSolid',(#14));
+#15=IFCBUILDING('SaBcDeFgHiJkLmNoPqRs_$',$,'SUB',$,'#tag',#9,#12,$,$,$,$,$);
+#16=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-05,#17,$);
+#18=IFCRELAGGREGATES('1aBcDeFgHiJkLmNoPqRs_$',$,$,$,#2,(#id_hall));
+ENDSEC;
+END-ISO-10303-21;
+"""
+    open(p("dc.ifc"), "w").write(dc)
+    dcout = run("inspect", p("dc.ifc"))
+    for needle in ("SCHEMA: GlobalId must be 22 characters of 0-9 A-Z a-z _ $,"
+                   " the first 0-3: IFCPROJECT #1 'p_id', IFCBUILDING #15"
+                   " 'SaBcDeFgHiJkLmNoPqRs_$'\n",
+                   "SYNTAX: a reference must be # and a number:"
+                   " IFCRELAGGREGATES #18 #id_hall\n",
+                   "SCHEMA: Representation (7th argument) must be an"
+                   " IFCPRODUCTDEFINITIONSHAPE($,$,(<shape>)), not the shape"
+                   " itself: IFCBUILDING #15 'SUB' -> IFCSHAPEREPRESENTATION"
+                   " #12\n",
+                   "SCHEMA: REAL coordinates written as integers (write 170."
+                   " not 170): IFCCARTESIANPOINT #3, IFCCARTESIANPOINTLIST2D"
+                   " #5\n",
+                   "SCHEMA: shape (Representation) but ObjectPlacement $:"
+                   " IFCBUILDING #8 'DH_P1'\n"):
+      assert needle in dcout, f"formats: dc lacks {needle!r}:\n{dcout}"
+    has_rules = importlib.util.find_spec("_pytest") is not None
     if importlib.util.find_spec("ifcopenshell") is not None:
       assert "validate:" in out, f"formats: ifcopenshell not used:\n{out}"
+      if has_rules:  # a model that opens, written by ifcopenshell itself
+        import ifcopenshell
+        import ifcopenshell.api.root
+        m = ifcopenshell.file(schema="IFC4")
+        ifcopenshell.api.root.create_entity(
+            m, ifc_class="IfcFurniture", name="R1",
+            predefined_type="USERDEFINED")
+        m.write(p("rules.ifc"))
+        rules = run("inspect", p("rules.ifc"))
+        assert ("1x rule IfcFurniture.CorrectPredefinedType violated" in rules
+                ), f"formats: WHERE rules not checked:\n{rules}"
     started = run("start", p("plan_template.dxf"), p("out/plan.dxf"))
     assert os.path.isfile(p("out/plan.dxf")), started
     assert "S-COLL" in started, f"formats: start lost a layer:\n{started}"
     has_ifc = importlib.util.find_spec("ifcopenshell") is not None
     print(f"[PASS] formats_unit: inspect and start"
           f"{' (with ezdxf)' if has_dxf else ' (no ezdxf: text reading)'}"
-          f"{' (with ifcopenshell)' if has_ifc else ''}")
+          f"{' (with ifcopenshell)' if has_ifc else ''}"
+          f"{' (with WHERE rules)' if has_ifc and has_rules else ''}")
   finally:
     shutil.rmtree(tmp)
 
@@ -1064,8 +1130,70 @@ def best_unit():
   print("best_unit: ok")
 
 
+def hints_unit():
+  """Runs serve.py's `ifc_hints` on FAIL FORMAT verdicts.
+
+  Each fault kind seen in EXP-045..050 picks its hint; a DXF fault or a
+  non-format line picks none; a hint stops after `IFC_HINT_SENDS` rounds.
+  """
+  import ast
+  import re
+  here = os.path.dirname(os.path.abspath(__file__))
+  tree = ast.parse(open(os.path.join(here, "..", "serve.py")).read())
+  keep = {"IFC_HINT_SENDS", "IFC_HINT_HEAD", "IFC_HINTS", "ifc_hints"}
+  nodes = [
+      n for n in tree.body
+      if getattr(n, "name", "") in keep or isinstance(n, ast.Assign)
+      and getattr(n.targets[0], "id", "") in keep
+  ]
+  ns = {"re": re}
+  exec(compile(ast.Module(body=nodes, type_ignores=[]), "serve.py", "exec"),
+       ns)
+  hints = ns["ifc_hints"]
+  f = "FAIL FORMAT: /w/output/model.ifc: "
+  cases = {
+      "pset.add_pset": f + "SCHEMA: must be a list (...): IFCPROPERTYSET #12"
+                           " HasProperties",
+      "ifcopenshell.guid.new": f + "ifcopenshell 0.8.4 validate: 450 SCHEMA"
+                                   " VIOLATIONS (225x Attribute not optional"
+                                   " IfcPropertySet.GlobalId)",
+      "all_attributes": f + "validate: 488 SCHEMA VIOLATIONS (244x Attribute"
+                            " not optional IfcCircleProfileDef.ProfileType)",
+      "unit.assign_unit": f + "SCHEMA: IFCPROJECT #1 UnitsInContext (9th"
+                              " argument) is unset, not an IfcUnitAssignment",
+      "spatial.assign_container": f + "NOT IN THE TREE: IFCDUCTSEGMENT #40",
+      "element.ObjectType": f + "validate: 128 SCHEMA VIOLATIONS (128x rule"
+                                " IfcFurniture.CorrectPredefinedType violated)",
+      "'0' + ''.join": f + "SCHEMA: GlobalId must be 22 characters of 0-9"
+                           " A-Z a-z _ $, the first 0-3: IFCPROJECT #1 'p_id'",
+      "keep those numbers in a dict": f + "SYNTAX: a reference must be # and"
+                                          " a number: IFCPROJECT #1 #id_ctx",
+      "never the shape itself": f + "SCHEMA: Representation (7th argument)"
+                                    " must be an IFCPRODUCTDEFINITIONSHAPE"
+                                    "($,$,(<shape>)), not the shape itself",
+      "repr(float(x))": f + "SCHEMA: REAL coordinates written as integers"
+                            " (write 170. not 170): IFCCARTESIANPOINT #3",
+      "IFCLOCALPLACEMENT": f + "SCHEMA: shape (Representation) but"
+                               " ObjectPlacement $: IFCBUILDING #8 'DH_P1'",
+      "assign_representation": f + "GEOMETRY NOT ATTACHED: #19",
+  }
+  for want, verdict in cases.items():
+    got = hints(verdict, {})
+    assert want in got and got.startswith(ns["IFC_HINT_HEAD"]), (
+        f"hints_unit: {want} not picked for {verdict[:80]}")
+  assert hints("FAIL FORMAT: /w/a.dxf: SCHEMA: GlobalId", {}) == "", (
+      "hints_unit: a DXF fault got an IFC hint")
+  assert hints("FAIL REG_COLS: IfcPropertySet in model.ifc", {}) == "", (
+      "hints_unit: a non-format line got a hint")
+  sent = {}
+  runs = [bool(hints(cases["pset.add_pset"], sent)) for _ in range(3)]
+  assert runs == [True, True, False], f"hints_unit: sends {runs}"
+  print("hints_unit: ok")
+
+
 async def main():
   best_unit()
+  hints_unit()
   guard_unit()
   files_unit()
   templates_unit()
@@ -1558,6 +1686,21 @@ async def main():
                     "phase: fix 1", "phase: fix 2", "phase: gate 3",
                     "verdict: PASS"),
         log_not_in=("not sent again",), name="format_gap")
+
+  # ifc_hints: an IFC property-set fault stays for three fix rounds (EXP-050
+  # mep-routing); the first two get the ifcopenshell hint, the third not
+  pset = ("/app/output/model.ifc\n  schema: IFC4\n  40 entities\n"
+          "  SCHEMA: must be a list (...): IFCPROPERTYSET #12 HasProperties\n")
+  ev, _ = await run_case(
+      "ifc_hints", {"MOCK_CASE": "clean"},
+      {"format_outs": [pset, pset, pset, ""]},
+  )
+  sent = MockModel.flags.get("gaps") or []
+  hinted = ["pset.add_pset" in g for g in sent]
+  assert hinted[:3] == [True, True, False], f"ifc_hints: {hinted}"
+  assert "import ifcopenshell.api` alone" in sent[0], "ifc_hints: no import"
+  assert "assign_container" not in sent[0], "ifc_hints: unrelated hint sent"
+  check(ev, log_in=("phase: fix 3", "verdict: PASS"), name="ifc_hints")
 
   # format_relative: the task names its deliverable without a leading slash
   # (EXP-047 data-center `submission/model.ifc`), so nothing is named; the

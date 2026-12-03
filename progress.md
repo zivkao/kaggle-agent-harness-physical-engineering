@@ -23,7 +23,11 @@
    - `FAIL FORMAT`（harness 每輪自己跑 inspect、格式錯誤每輪都送）已上線（`4345316`，日誌（七十七））；EXP-047：IFC 兩題仍 0、seismic 0.0280——兩題以相對路徑點名交付檔，格式檢查空跑（日誌（七十八））。
    - 日誌（七十八）④ 三項修正已實作並驗證（格式檢查改掃交付資料夾、gate 腳本自身錯誤當下走修復、inspect 加「幾何沒掛上」；日誌（七十九））（`9b8edae`）；EXP-048：格式檢查兩題都有跑、FAIL FORMAT 送滿 5 輪，分數仍 0——data-center 容器無 ifcopenshell、worker 手寫 STEP 改不對；mep 後段 context 撐滿、把較好的版本改壞（日誌（八十））。
    - (A) 保留最佳版本、(B) 重複寫入偵測已上線（`1d4aeeb`，日誌（八十一））。(C) 沒有 ifcopenshell 時的 IFC 寫入輔助暫緩（日誌（八十）④）。
-   - EXP-049：mep 0、seismic 0.0280；(A) 兩題都回滾——seismic 正確，mep 退回還沒產出 IFC 的第 1 輪（排名把「沒產出」當成「缺口少」）；已修 `worse()`：有新交付檔不算較差（日誌（八十二）），待 commit。
+   - EXP-049：mep 0、seismic 0.0280；(A) 兩題都回滾——seismic 正確，mep 退回還沒產出 IFC 的第 1 輪（排名把「沒產出」當成「缺口少」）；已修 `worse()`：有新交付檔不算較差（`e5ecb70`，日誌（八十二））。
+   - EXP-050（mep 單題）：0，但失敗型態進到 `ERR_VALIDATE`（solution.py 能跑、IFC 有 900 個 schema 違規）；(A) 正確回滾到第 3 輪、(B) 首次觸發 11 次（日誌（八十三））。下一步候選：FAIL FORMAT 附 ifcopenshell API 正確用法、(B) 多次被擋後提早結束修正輪。
+   - IFC API 提示已實作並驗證（修正輪的 IFC FAIL FORMAT 依錯誤種類附上 ifcopenshell 0.8 寫法與 STEP 形式；日誌（八十四））。
+   - EXP-051：兩題仍 0，mep 違規 900→128（只剩 USERDEFINED 缺 ObjectType）、data-center `no_body`（GlobalId、整數座標、缺 placement）；兩題都因 gate 同一行送滿而提早結束。inspect 已補 WHERE 規則與 4 項文字檢查＋提示，過去 9 次 data-center 交付檔 8 次被抓到、正確檔無誤報（日誌（八十五））。**待 commit**（自動模式擋下 commit，需使用者處理）。
+   - EXP-052：**mep 首次通過評分器格式驗證**（`ERR_CLASH`，只剩 1 處碰撞）；data-center 仍 `no_body`，inspect 再補名稱參照、Representation 直接指向 shape、GlobalId 首字 0–3（日誌（八十六））。待辦：gate 同一行送滿後提早結束、剩餘時間沒用到。
 2. **12/06 前後**：全量 29 題檢查點，看 P3＋P4 累積效果與有無退步（對照 EXP-039 平均 0.067）。
 3. **12/14–12/20 P5**：正式全量回歸，同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 
@@ -31,7 +35,7 @@
 
 ### 未決事項
 
-- 後面的修正輪改壞交付檔（日誌（六十五）④）：EXP-048 mep-routing 再次發生，已以「保留最佳版本」處理（日誌（八十一））；EXP-049 seismic 回滾正確，mep 暴露排名漏洞已修（日誌（八十二）），修正版待真實 run（可併入 12/06 全量檢查點）。
+- 後面的修正輪改壞交付檔（日誌（六十五）④）：EXP-048 mep-routing 再次發生，已以「保留最佳版本」處理（日誌（八十一））；EXP-049 seismic 回滾正確，mep 暴露排名漏洞已修（日誌（八十二））；EXP-050 修正版回滾正確（日誌（八十三））——已解決。
 - 最終 artifacts 的本機→目標模型轉換點（日誌（二十八）⑧、R-014）：待決策。
 - quick 線暫停中（ADR-010）；DEF-002 的 live 重測排在 quick 復活時。
 - Kaggle 身分驗證（P0-01、R-001）：提交前完成。
