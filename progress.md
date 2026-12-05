@@ -26,9 +26,9 @@
    - EXP-049：mep 0、seismic 0.0280；(A) 兩題都回滾——seismic 正確，mep 退回還沒產出 IFC 的第 1 輪（排名把「沒產出」當成「缺口少」）；已修 `worse()`：有新交付檔不算較差（`e5ecb70`，日誌（八十二））。
    - EXP-050（mep 單題）：0，但失敗型態進到 `ERR_VALIDATE`（solution.py 能跑、IFC 有 900 個 schema 違規）；(A) 正確回滾到第 3 輪、(B) 首次觸發 11 次（日誌（八十三））。下一步候選：FAIL FORMAT 附 ifcopenshell API 正確用法、(B) 多次被擋後提早結束修正輪。
    - IFC API 提示已實作並驗證（修正輪的 IFC FAIL FORMAT 依錯誤種類附上 ifcopenshell 0.8 寫法與 STEP 形式；日誌（八十四））。
-   - EXP-051：兩題仍 0，mep 違規 900→128（只剩 USERDEFINED 缺 ObjectType）、data-center `no_body`（GlobalId、整數座標、缺 placement）；兩題都因 gate 同一行送滿而提早結束。inspect 已補 WHERE 規則與 4 項文字檢查＋提示，過去 9 次 data-center 交付檔 8 次被抓到、正確檔無誤報（日誌（八十五））。**待 commit**（自動模式擋下 commit，需使用者處理）。
-   - EXP-052：**mep 首次通過評分器格式驗證**（`ERR_CLASH`，只剩 1 處碰撞）；data-center 仍 `no_body`，inspect 再補名稱參照、Representation 直接指向 shape、GlobalId 首字 0–3（日誌（八十六））。待辦：gate 同一行送滿後提早結束、剩餘時間沒用到。
-2. **12/06 前後**：全量 29 題檢查點，看 P3＋P4 累積效果與有無退步（對照 EXP-039 平均 0.067）。
+   - EXP-051：兩題仍 0，mep 違規 900→128（只剩 USERDEFINED 缺 ObjectType）、data-center `no_body`（GlobalId、整數座標、缺 placement）；兩題都因 gate 同一行送滿而提早結束。inspect 已補 WHERE 規則與 4 項文字檢查＋提示，過去 9 次 data-center 交付檔 8 次被抓到、正確檔無誤報（日誌（八十五））。   - EXP-052：**mep 首次通過評分器格式驗證**（`ERR_CLASH`，只剩 1 處碰撞）；data-center 仍 `no_body`，inspect 再補名稱參照、Representation 直接指向 shape、GlobalId 首字 0–3（`346b9d4`，日誌（八十六））。
+   - EXP-053：data-center 首次通過評分器幾何讀取，只剩比例（`scale_implausible`）。IFC 兩題的格式障礙皆已移除（日誌（八十七））。待辦：gate 同一行送滿後提早結束、剩餘時間沒用到。
+2. **全量 29 題檢查點 EXP-054（12/03 23:16 發射、12/05 06:45 完成）**：`346b9d4`；可比較的 23 題平均 **0.0674 vs EXP-039 0.0619**；29 題平均 0.0535，差距全來自 6 題環境失敗（engineers 卡死中止、foundation judge 解析失敗、4 題 OpenProject 映像建置失敗）（日誌（八十八））。**下一步：補跑這 6 題**（OpenProject 先確認建置能過）。
 3. **12/14–12/20 P5**：正式全量回歸，同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 
 排程依據：日誌（七十）。
@@ -36,6 +36,7 @@
 ### 未決事項
 
 - 後面的修正輪改壞交付檔（日誌（六十五）④）：EXP-048 mep-routing 再次發生，已以「保留最佳版本」處理（日誌（八十一））；EXP-049 seismic 回滾正確，mep 暴露排名漏洞已修（日誌（八十二））；EXP-050 修正版回滾正確（日誌（八十三））——已解決。
+- gate 的同一 FAIL 行（非 FAIL FORMAT）送滿兩次後修正迴圈提早結束，剩餘時間沒用到（EXP-051、052）：延長會提高分數也提高成本，待決定。
 - 最終 artifacts 的本機→目標模型轉換點（日誌（二十八）⑧、R-014）：待決策。
 - quick 線暫停中（ADR-010）；DEF-002 的 live 重測排在 quick 復活時。
 - Kaggle 身分驗證（P0-01、R-001）：提交前完成。
