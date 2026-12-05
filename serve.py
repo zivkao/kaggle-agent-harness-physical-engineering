@@ -530,6 +530,19 @@ UNCHANGED_NOTE = (
     " If you find the file already meets the requirement, say so in your"
     " summary."
 )
+# When every gap line left is one the fix rounds left unchanged GAP_SENDS
+# times, the loop used to end there (EXP-051/052: data-center stopped at gate
+# 4 with over 4 h of 6 h unused). While more than RESEND_SHARE of the time is
+# left, a fresh read-only review of the deliverables against the task runs
+# instead, at most REVIEW_ROUNDS times; the gaps it finds that were not sent
+# before go to a fix round. The check script still runs every round.
+REVIEW_ROUNDS = 2
+REVIEW_NOTE = (
+    "\n\n## Already reported\nAn acceptance check reported these lines and"
+    " the engineer's fix rounds left them as they were; do not list them"
+    " again. Look for other gaps: open every deliverable and check it"
+    " against each thing the task asks for.\n{lines}"
+)
 # P3 mechanical acceptance check: where the gate script runs in the task
 # container, and how much of its output reaches the worker as gaps.
 # P4: a format helper written into the task container before the work phase,
@@ -2674,6 +2687,7 @@ async def solve(session):
   run_fixed = False  # check_script already had its runtime repair turn
   exc_fixed = False  # the gate already had its CHECK_EXC repair turn
   sends = {}  # gap line -> times sent to a fix round
+  reviews = 0  # review rounds run after every line was dropped (REVIEW_ROUNDS)
   hint_sends = {}  # IFC_HINTS index -> times sent (see ifc_hints)
   best, best_round, best_summary = None, 0, ""  # see BEST_SNAP
   fixed_after = False  # a fix round ran after the last check
@@ -2847,8 +2861,43 @@ async def solve(session):
           f"verdict: {len(drop)} line(s) unchanged since the last fix round,"
           f" not sent again; {len(gaps)} left"
       ))
-      if not gaps:
+      if not gaps and not (
+          plenty and reviews < REVIEW_ROUNDS
+          and time_for(until(CHECK_SHARE / 2))
+      ):
         break
+      if not gaps:
+        # every line is stuck: a fresh review looks for other gaps
+        reviews += 1
+        await session.log(f"phase: review {reviews}")
+        saved = await guard(session, "save")
+        try:
+          found = await agent(
+              session,
+              conversation(
+                  VERIFIER, session,
+                  f"## Task\n{task}\n\n## Plan\n{plan}\n\n## The engineer's"
+                  f" summary\n{summary}"
+                  + REVIEW_NOTE.format(lines="\n".join(drop)),
+              ),
+              READ_ONLY + extra,
+              until(CHECK_SHARE / 2),
+          )
+        finally:
+          if saved:
+            await guard(session, "restore")
+        found = "" if (found or "").strip("*_. \r\n\t").upper() == "PASS" else (
+            found or "")
+        gaps = [
+            ln.strip() for ln in found.splitlines()
+            if ln.strip() and ln.strip() not in sends
+        ]
+        await session.log(safe(
+            f"review {reviews}: {len(gaps)} new gap line(s)"
+            + (f"; {gaps[0][:200]}" if gaps else "")
+        ))
+        if not gaps:
+          break
     if resent:
       await session.log(safe(
           f"verdict: {len(resent)} line(s) unchanged since the last fix"

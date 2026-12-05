@@ -208,6 +208,14 @@ class MockModel(BaseHTTPRequestHandler):
     # verifier
     if call == 1:
       return self.tool("bash", {"command": "cat /app/out.txt"})
+    asked = next((str(m.get("content", "")) for m in messages
+                  if m.get("role") == "user"), "")
+    if "## Already reported" in asked:  # a review round (REVIEW_NOTE)
+      MockModel.flags["review_note"] = asked
+      outs = json.loads(os.environ.get("MOCK_REVIEW_OUTS") or '["PASS"]')
+      k = MockModel.flags.get("review_k", 0)
+      MockModel.flags["review_k"] = k + 1
+      return {"role": "assistant", "content": outs[min(k, len(outs) - 1)]}
     if case == "fix_round" and not MockModel.flags.get("gapped"):
       MockModel.flags["gapped"] = True
       return {"role": "assistant", "content": "1. out.txt needs a newline"}
@@ -558,7 +566,7 @@ async def run_case(name, env_add, cfg, api_key="mock-test-key"):
       "MOCK_CASE", "MOCK_FAIL_FROM", "MOCK_FAIL_TO", "MOCK_FAIL_STATUS",
       "MOCK_FAIL_BODY", "MOCK_DELAY", "MOCK_WINDOW", "MOCK_CTX_LIMIT",
       "MOCK_CTX_TRUNC", "MOCK_TOKEN_RATIO", "MOCK_REASONING",
-      "MOCK_HANG_AT", "MOCK_HANG_SEC",
+      "MOCK_HANG_AT", "MOCK_HANG_SEC", "MOCK_REVIEW_OUTS",
   ):
     if key in env_add:
       os.environ[key] = str(env_add[key])
@@ -1573,6 +1581,27 @@ async def main():
                     "1 line(s) unchanged since the last fix round, not sent"
                     " again; 0 left"),
         log_not_in=("phase: fix 3", "own error"), name="repeat_fail")
+
+  # review_round: once every line is stuck and most of the time is left, a
+  # read-only review runs (EXP-051/052 ended with over 4 h unused); a new gap
+  # it finds goes to a fix round, a PASS ends the loop, and the stuck line is
+  # named so it is not repeated
+  ev, _ = await run_case(
+      "review_round",
+      {"MOCK_CASE": "clean", "MOCK_REVIEW_OUTS": json.dumps(
+          ["1. out.txt does not state the units", "PASS"])},
+      {"gate_outs": ["FAIL Q6: steady solution not stated"]},
+  )
+  check(ev, log_in=("not sent again; 0 left", "phase: review 1",
+                    "review 1: 1 new gap line(s); 1. out.txt does not state",
+                    "phase: fix 3", "phase: gate 4", "phase: review 2",
+                    "review 2: 0 new gap line(s)"),
+        log_not_in=("phase: fix 4", "phase: review 3"), name="review_round")
+  note = MockModel.flags.get("review_note", "")
+  assert "FAIL Q6: steady solution not stated" in note, (
+      f"review_round: stuck line not named: {note[-300:]!r}")
+  assert MockModel.flags.get("review_k") == 2, (
+      f"review_round: {MockModel.flags.get('review_k')} review(s)")
 
   # repeat_late: with less than $RESEND_SHARE of the time left, an
   # unchanged FAIL is dropped at once
