@@ -28,7 +28,7 @@
    - IFC API 提示已實作並驗證（修正輪的 IFC FAIL FORMAT 依錯誤種類附上 ifcopenshell 0.8 寫法與 STEP 形式；日誌（八十四））。
    - EXP-051：兩題仍 0，mep 違規 900→128（只剩 USERDEFINED 缺 ObjectType）、data-center `no_body`（GlobalId、整數座標、缺 placement）；兩題都因 gate 同一行送滿而提早結束。inspect 已補 WHERE 規則與 4 項文字檢查＋提示，過去 9 次 data-center 交付檔 8 次被抓到、正確檔無誤報（日誌（八十五））。   - EXP-052：**mep 首次通過評分器格式驗證**（`ERR_CLASH`，只剩 1 處碰撞）；data-center 仍 `no_body`，inspect 再補名稱參照、Representation 直接指向 shape、GlobalId 首字 0–3（`346b9d4`，日誌（八十六））。
    - EXP-053：data-center 首次通過評分器幾何讀取，只剩比例（`scale_implausible`）。IFC 兩題的格式障礙皆已移除（日誌（八十七））。待辦：gate 同一行送滿後提早結束、剩餘時間沒用到。
-2. **全量 29 題檢查點 EXP-054（12/03 23:16 發射、12/05 06:45 完成）**：`346b9d4`；可比較的 23 題平均 **0.0674 vs EXP-039 0.0619**；29 題平均 0.0535，差距全來自 6 題環境失敗（engineers 卡死中止、foundation judge 解析失敗、4 題 OpenProject 映像建置失敗）（日誌（八十八））。**下一步：補跑這 6 題**（OpenProject 先確認建置能過）。
+2. **全量 29 題檢查點 EXP-054（12/03 23:16 發射、12/05 06:45 完成）**：`346b9d4`；可比較的 23 題平均 **0.0674 vs EXP-039 0.0619**；29 題平均 0.0535，差距全來自 6 題環境失敗（engineers 卡死中止、foundation judge 解析失敗、4 題 OpenProject 映像建置失敗）（日誌（八十八））。**補跑 EXP-055**：OpenProject 4 題仍建置失敗——Docker bridge 網路連 github.com 被 reset（host 網路與 gitlab 正常），本機網路問題、修法待定；foundation 補跑 0.0188（EXP-039 0.056）、engineers 補跑（EXP-057）0.0652（同 EXP-039）；併入後 25 題（扣 OpenProject 4 題）**0.0654 vs 0.0618**。剩 OpenProject 4 題待 Docker 網路修好。
 3. **12/14–12/20 P5**：正式全量回歸，同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 
 排程依據：日誌（七十）。
@@ -37,6 +37,7 @@
 
 - 後面的修正輪改壞交付檔（日誌（六十五）④）：EXP-048 mep-routing 再次發生，已以「保留最佳版本」處理（日誌（八十一））；EXP-049 seismic 回滾正確，mep 暴露排名漏洞已修（日誌（八十二））；EXP-050 修正版回滾正確（日誌（八十三））——已解決。
 - gate 的同一 FAIL 行（非 FAIL FORMAT）送滿兩次後修正迴圈提早結束，剩餘時間沒用到（EXP-051、052）：延長會提高分數也提高成本，待決定。
+- serve 斷線後評測端空等到時限（EXP-054 engineers）：relay 是連線發起端，兩端 websocket 都 `ping_interval=None`，TCP 半斷時 relay 收不到關閉、只能等到 21600 s；harness 端無法重連或通知 → **記為已知風險、不改程式**（日誌（八十八）④）。觸發點是同時段本機模型呼叫停住＋連線中斷，疑似 WSL 網路短暫中斷。
 - 最終 artifacts 的本機→目標模型轉換點（日誌（二十八）⑧、R-014）：待決策。
 - quick 線暫停中（ADR-010）；DEF-002 的 live 重測排在 quick 復活時。
 - Kaggle 身分驗證（P0-01、R-001）：提交前完成。
