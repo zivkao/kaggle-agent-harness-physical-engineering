@@ -114,6 +114,20 @@ class MockModel(BaseHTTPRequestHandler):
         MockModel.flags["saw_empty_cut"] = True
       if "continue where it stopped" in last:
         MockModel.flags["saw_continue"] = True
+      if case == "source_conds":  # a plan closing with cited conditions
+        return {"role": "assistant", "content": (
+            "PLAN: write /app/out.txt\n\n## Source conditions\n"
+            "- Spec 31 20 00 3.4.B: 95% of ASTM D1557 maximum dry density\n"
+            "### Letters\n"
+            "2. Letter KE-L-2026-0713: surcharge 250 psf\n\n"
+            "## Source discrepancies\n"
+            "- Founding elevation: El. 740.5 (Report 4.2) vs El. 746.0"
+            " (Calc Sheet 1)\n\n## Notes\nnone")}
+      if case == "source_nodiff":  # nothing differs between the files
+        return {"role": "assistant", "content": (
+            "PLAN: write /app/out.txt\n\n**Source conditions:**\n"
+            "- Spec 31 20 00 3.4.B: 95% of ASTM D1557 maximum dry density\n"
+            "**Source discrepancies:**\n- None found.\n")}
       return {"role": "assistant", "content": "PLAN: write /app/out.txt"}
     if role == "worker":
       if case == "call_cut":  # first call cut at the output limit
@@ -175,6 +189,8 @@ class MockModel(BaseHTTPRequestHandler):
       return {"role": "assistant", "content": "summary: /app/out.txt written"}
     if role == "gate":
       first = str(messages[1].get("content", "")) if len(messages) > 1 else ""
+      if "## Source conditions to check" in first:
+        MockModel.flags["gate_conds"] = first
       if "names (absolute)\n/app/out.txt" in first:
         MockModel.flags["gate_paths"] = True  # the named paths reached it
       if "No module named 'pandas'" in last:  # the runtime repair turn
@@ -210,6 +226,8 @@ class MockModel(BaseHTTPRequestHandler):
       return self.tool("bash", {"command": "cat /app/out.txt"})
     asked = next((str(m.get("content", "")) for m in messages
                   if m.get("role") == "user"), "")
+    if "## Source conditions\n" in asked:
+      MockModel.flags["verifier_conds"] = asked
     if "## Already reported" in asked:  # a review round (REVIEW_NOTE)
       MockModel.flags["review_note"] = asked
       outs = json.loads(os.environ.get("MOCK_REVIEW_OUTS") or '["PASS"]')
@@ -1602,6 +1620,49 @@ async def main():
       f"review_round: stuck line not named: {note[-300:]!r}")
   assert MockModel.flags.get("review_k") == 2, (
       f"review_round: {MockModel.flags.get('review_k')} review(s)")
+
+  # source_conds: the plan's `## Source conditions` lines reach the gate and
+  # the review round numbered S1.., as the harness's own text (EXP-062/063:
+  # the planner wrote them, the gate never made the S<n> checks); the next
+  # heading ends the list
+  ev, _ = await run_case(
+      "source_conds",
+      {"MOCK_CASE": "source_conds", "MOCK_REVIEW_OUTS": '["PASS"]'},
+      {"gate_outs": ["FAIL Q6: steady solution not stated"]},
+  )
+  # and its `## Source discrepancies` lines follow as D1.. (EXP-054/064
+  # footing); a deeper heading inside a list does not end it
+  check(ev, log_in=("plan: 2 source condition line(s)",
+                    "plan: 1 source discrepancy line(s)\nD1. Founding",
+                    "phase: review 1"),
+        name="source_conds")
+  # the messages hold the plan too; its own heading comes last
+  for key, top, head in (
+      ("gate_conds", "## Source conditions to check\n",
+       "## Source discrepancies to check\n"),
+      ("verifier_conds", "## Source conditions\n",
+       "## Source discrepancies\n")):
+    got = MockModel.flags.get(key, "").rsplit(top, 1)[-1]
+    assert ("S1. Spec 31 20 00 3.4.B: 95% of ASTM D1557" in got
+            and "S2. Letter KE-L-2026-0713: surcharge 250 psf" in got
+            and "S3." not in got and "Letters" not in got and head in got
+            and "D1. Founding elevation: El. 740.5 (Report 4.2) vs El. 746.0"
+            in got and "D2." not in got
+            and "none" not in got.split("D1.")[1]), (
+        f"source_conds: {key}: {got[-500:]!r}")
+  ev, _ = await run_case("source_none", {"MOCK_CASE": "clean"}, {})
+  check(ev, log_in=("plan: 0 source condition line(s)",
+                    "plan: 0 source discrepancy line(s)"), name="source_none")
+  assert "gate_conds" not in MockModel.flags, "source_none: list sent"
+  # bold headings end each other's list; `None found.` is not a line
+  ev, _ = await run_case("source_nodiff", {"MOCK_CASE": "source_nodiff"}, {})
+  check(ev, log_in=("plan: 1 source condition line(s)",
+                    "plan: 0 source discrepancy line(s)"),
+        name="source_nodiff")
+  got = MockModel.flags.get("gate_conds", "").split(
+      "## Source conditions to check\n")[-1]
+  assert "S1. Spec 31" in got and "S2." not in got and (
+      "discrepanc" not in got.lower()), f"source_nodiff: {got[-400:]!r}"
 
   # repeat_late: with less than $RESEND_SHARE of the time left, an
   # unchanged FAIL is dropped at once

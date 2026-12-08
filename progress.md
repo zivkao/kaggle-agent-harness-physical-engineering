@@ -5,9 +5,9 @@
 
 | 項目 | 現況 |
 |---|---|
-| 最後更新 | 2026-11-27 |
-| 階段 | P4 多格式工具能力（11/27 開工，原訂 12/07–12/13，提前到 11/28–12/05）；P3 已收尾（`0ff74e1`） |
-| 階段任務 | 25/57 勾選（P0 8/9、P1 7/7、P2 6/6、P3 3/5（03/04 延後）、P5 1/6；明細 §3） |
+| 最後更新 | 2026-12-08 |
+| 階段 | P4 已收尾（12/06，`b2f75d1`）；12/07–12/13 緩衝週先做 P5 的分析項，12/14 起 P5 正式回歸 |
+| 階段任務 | 31/57 勾選（P0 8/9、P1 7/7、P2 6/6、P3 3/5（03/04 延後）、P4 4/5（03 延後）、P5 3/6；明細 §3） |
 | 最近全量 | 29 題平均 **0.067**（EXP-039，11/25）；前一次 0.038（EXP-029） |
 | 最近單題 | EXP-046（12/01）：seismic 0.0346、roof-deck 0.0082，皆該題最高；IFC 兩題仍 0 |
 | 模型 | Gemma 4 26B（跑題＋judge），llama-server 128K，`127.0.0.1:8090` |
@@ -17,7 +17,7 @@
 
 ### 下一步
 
-1. **P4（11/27–12/05，進行中）**：harness 提供通用格式工具，不針對題目，每項以相關 5–6 題重跑驗證。設計改為「檢視＋從範本起手」，不做 IFC 骨架（各題 IFC 規範互相衝突，日誌（七十二））：
+1. **P4（11/27–12/05，12/06 收尾：4/5，P4-03 延後；§3）**：harness 提供通用格式工具，不針對題目，每項以相關 5–6 題重跑驗證。設計改為「檢視＋從範本起手」，不做 IFC 骨架（各題 IFC 規範互相衝突，日誌（七十二））：
    - `/tmp/ple_formats.py` inspect／start 已上線（`39c24fa`，日誌（七十三））；EXP-045 證實 worker 會用，seismic 0.033 創新高，data-center 的 IFC 語法錯誤全修好（日誌（七十四））。
    - 日誌（七十四）④ 的 5 項通用改進已上線（`c566eb5`，日誌（七十五））；EXP-046：roof-deck 0.0082、seismic 0.0346 皆該題最高，IFC 兩題仍 0（日誌（七十六））。
    - `FAIL FORMAT`（harness 每輪自己跑 inspect、格式錯誤每輪都送）已上線（`4345316`，日誌（七十七））；EXP-047：IFC 兩題仍 0、seismic 0.0280——兩題以相對路徑點名交付檔，格式檢查空跑（日誌（七十八））。
@@ -28,8 +28,9 @@
    - IFC API 提示已實作並驗證（修正輪的 IFC FAIL FORMAT 依錯誤種類附上 ifcopenshell 0.8 寫法與 STEP 形式；日誌（八十四））。
    - EXP-051：兩題仍 0，mep 違規 900→128（只剩 USERDEFINED 缺 ObjectType）、data-center `no_body`（GlobalId、整數座標、缺 placement）；兩題都因 gate 同一行送滿而提早結束。inspect 已補 WHERE 規則與 4 項文字檢查＋提示，過去 9 次 data-center 交付檔 8 次被抓到、正確檔無誤報（日誌（八十五））。   - EXP-052：**mep 首次通過評分器格式驗證**（`ERR_CLASH`，只剩 1 處碰撞）；data-center 仍 `no_body`，inspect 再補名稱參照、Representation 直接指向 shape、GlobalId 首字 0–3（`346b9d4`，日誌（八十六））。
    - EXP-053：data-center 首次通過評分器幾何讀取，只剩比例（`scale_implausible`）。IFC 兩題的格式障礙皆已移除（日誌（八十七））。待辦：gate 同一行送滿後提早結束、剩餘時間沒用到。
-2. **全量 29 題檢查點 EXP-054（12/03 23:16 發射、12/05 06:45 完成）**：`346b9d4`；可比較的 23 題平均 **0.0674 vs EXP-039 0.0619**；29 題平均 0.0535，差距全來自 6 題環境失敗（engineers 卡死中止、foundation judge 解析失敗、4 題 OpenProject 映像建置失敗）（日誌（八十八））。**補跑 EXP-055**：OpenProject 4 題仍建置失敗——Docker bridge 網路連 github.com 被 reset（host 網路與 gitlab 正常），本機網路問題、修法待定；foundation 補跑 0.0188（EXP-039 0.056）、engineers 補跑（EXP-057）0.0652（同 EXP-039）；併入後 25 題（扣 OpenProject 4 題）**0.0654 vs 0.0618**。**OpenProject 4 題補跑 EXP-060**（`b2f75d1`）：建置失敗原因是 VPN，關掉後 4 題都正常交付；solar-supplemental 0.0390、solar-witness 0.1493，permission-to-operate 與 pre-application 因本機 judge 視窗不夠（210K > 131K token）無分，非 harness 問題。29 題合併 **0.0629**（EXP-039 0.0673）；扣 judge 溢出兩題的 27 題 **0.0675 vs 0.0685**（日誌（九十））。
-3. **12/14–12/20 P5**：正式全量回歸，同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
+2. **全量 29 題檢查點 EXP-054（12/03 23:16 發射、12/05 06:45 完成）**：`346b9d4`；可比較的 23 題平均 **0.0674 vs EXP-039 0.0619**；29 題平均 0.0535，差距全來自 6 題環境失敗（engineers 卡死中止、foundation judge 解析失敗、4 題 OpenProject 映像建置失敗）（日誌（八十八））。**補跑 EXP-055**：OpenProject 4 題仍建置失敗——Docker bridge 網路連 github.com 被 reset（host 網路與 gitlab 正常），本機網路問題、修法待定；foundation 補跑 0.0188（EXP-039 0.056）、engineers 補跑（EXP-057）0.0652（同 EXP-039）；併入後 25 題（扣 OpenProject 4 題）**0.0654 vs 0.0618**。**OpenProject 4 題補跑 EXP-060**（`b2f75d1`）：建置失敗原因是 VPN，關掉後 4 題都正常交付；solar-supplemental 0.0390、solar-witness 0.1493，permission-to-operate 與 pre-application 因本機 judge 視窗不夠（210K > 131K token）無分，非 harness 問題。29 題合併 **0.0629**（EXP-039 0.0673）；扣 judge 溢出兩題的 27 題 **0.0675 vs 0.0684**（日誌（九十））。
+3. **12/07–12/13 緩衝週**：P5-03 scorecard 與 P5-05 三個通用修復已完成（日誌（九十一）～（九十五））；剩下 P5-04 挑出快速代表性回歸題組，供 12/14 起的回歸與之後每次改動使用。
+4. **12/14–12/20 P5**：正式全量回歸，同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 
 排程依據：日誌（七十）。
 
@@ -63,8 +64,8 @@
 | P1 最小合法 Harness | 11/20 | **DONE** | 7/7 | contract 注入 10/10（429/500/timeout/tool error/斷線有界；cancel≤8 s）；`kit check` 7 階段全 PASS（EXP-014，映像 `9b27c95b`） |
 | P2 Baseline Agent Loop | 11/21 完成（提前 3 天） | **DONE** | 6/6 | P2-05 4/4：0.3673／0.2573（structural heavy）、0.1304（electrical）、0.8378（water），全部交付成功；P2-06＝`docs/P2_SCORECARD.md`（taxonomy 六族＋結論＋P3 輸入） |
 | P3 工程驗證核心 | 11/30–12/06（實際 11/21–11/27） | **DONE**（11/27，`0ff74e1`；P3-03/04 DEFERRED） | 3/5 | P3-01/02/05 完成：ledger `6741308` 兩題 A/B 皆正向（0.130→0.348、0.838→0.919）；另完成 gate v1、修正 A／B／C、範本比對、DXF／zip 檢查、大小寫與 bytes 收尾（日誌（六十二）～（七十一）、EXP-040..044）；P3-03/04 等 P4 後依全量資料再評估 |
-| P4 多格式工具能力 | 12/07–12/13 → **提前 11/27–12/05** | **IN_PROGRESS** | 0/5 | 計畫見 日誌（七十）②：IFC／DXF／xlsx／docx 通用工具；12/06 前後全量檢查點 |
-| P5 完整 Dev Set/回歸 | 12/14–12/20 | BACKLOG | 1/6 | P5-01 已由 EXP-029／EXP-039 完成（平均 0.038→0.067） |
+| P4 多格式工具能力 | 12/07–12/13 → **提前 11/27–12/05** | **DONE**（12/06；P4-03 DEFERRED） | 4/5 | IFC／DXF／xlsx／docx 通用工具＋每輪格式檢查；全量檢查點 EXP-054＋補跑 29 題 0.0629（日誌（八十八）、（九十）） |
+| P5 完整 Dev Set/回歸 | 12/14–12/20（分析項 12/06 起） | IN_PROGRESS | 3/6 | P5-01、03、05 完成；剩 02 regrade、04 回歸題組、06 第二次全量 |
 | P6 最佳化/模型選擇 | 12/21–12/27 | BACKLOG | 0/5 | — |
 | P7 壓力/可靠度/安全 | 12/28–12/31 | BACKLOG | 0/6 | — |
 | P8 凍結/驗收/提交 | 01/01–01/05（截止 01/05 23:59 UTC＝台灣 01/06 07:59） | BACKLOG | 0/8 | 提交＝Kaggle Writeup＋GitHub commit SHA（日誌（二十八）） |
@@ -152,21 +153,21 @@
 
 ### P4 — 多格式工具能力
 
-- [ ] `P4-01` PDF/DOCX inspect/render/verify。
-- [ ] `P4-02` XLSX formula/recalc/error checks。
-- [ ] `P4-03` image/drawing visual checks。
-- [ ] `P4-04` CAD/BIM parse/metadata checks。
-- [ ] `P4-05` corruption、large-file、quota tests。
+- [x] `P4-01` PDF/DOCX inspect/render/verify——範圍縮小：.docx 有 inspect（標題、段落）＋開檔驗證；.pdf 只做檔頭檢查、不做 render。dev set 只有 wind-diaphragm-shear 交 PDF，它的 0 分來自工程內容（造價∞、撓度不合理），不是 PDF 格式（EXP-058）。
+- [x] `P4-02` XLSX formula/recalc/error checks——inspect 列出每張表的列欄數、公式數與錯誤值（#REF／#DIV 等）＋開檔驗證；不做 recalc（容器不一定有 LibreOffice）。
+- [ ] `P4-03` image/drawing visual checks——**DEFERRED**：drawing 部分由 DXF inspect 涵蓋（圖層、實體、文字、範本比對）；dev set 沒有點陣圖交付（png／jpg／svg 0 題），不做影像檢查。
+- [x] `P4-04` CAD/BIM parse/metadata checks——DXF inspect＋範本比對；IFC inspect、IFC4 WHERE 規則與文字檢查、幾何未掛上偵測、ifcopenshell 0.8 寫法提示；每輪 gate 自動跑（FAIL FORMAT）。
+- [x] `P4-05` corruption、large-file、quota tests——交付檔開檔檢查（Office／zip 損毀、zip 內成員逐一開檔、50 MB 以上成員略過）、Office 重建提示；mock `format_zip`、`office_hint`、`out_cap` 等案例。
 
-驗證證據：待補。
+驗證證據：commit `39c24fa`、`c566eb5`、`4345316`、`9b8edae`、`1d4aeeb`、`e5ecb70`、`346b9d4`（日誌（七十三）～（八十七））；mock 58 PASS（全函式庫版同）；kit check 44／45 7 階段 PASS；全量檢查點 EXP-054＋補跑（日誌（八十八）、（九十））：29 題 0.0629，扣 judge 溢出兩題的 27 題 0.0675 vs EXP-039 0.0684；IFC 兩題格式障礙全部排除（mep 首次通過 schema、data-center 首次通過幾何讀取）。
 
 ### P5 — 完整 Dev Set 與回歸
 
 - [x] `P5-01` 完整 29 tasks 首跑（EXP-029，Gemma，平均 0.038；日誌（四十八））。
 - [ ] `P5-02` offline artifact regrade。
-- [ ] `P5-03` scorecard：domain/deliverable/grader breakdown。
+- [x] `P5-03` scorecard：domain/deliverable/grader breakdown——`docs/P5_SCORECARD.md`（EXP-054＋補跑 29 題，日誌（九十一））。
 - [ ] `P5-04` fast representative regression set。
-- [ ] `P5-05` failure Pareto 與前三大通用修復。
+- [x] `P5-05` failure Pareto 與前三大通用修復——Pareto 見 `docs/P5_SCORECARD.md` §2–3；三個候選皆已上線、使用者確認保留，效果皆未證實：1 紀錄缺口要明說（EXP-061，日誌（九十二））、2 來源條件 `S<n>`（EXP-062～064，日誌（九十三）、（九十四））、3 來源不一致 `D<n>`（EXP-065，fill 翻 W 類 9 分，日誌（九十五））。
 - [ ] `P5-06` 第二次完整 run 與回歸比較。
 
 驗證證據：待補。

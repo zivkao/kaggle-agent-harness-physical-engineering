@@ -543,6 +543,63 @@ REVIEW_NOTE = (
     " again. Look for other gaps: open every deliverable and check it"
     " against each thing the task asks for.\n{lines}"
 )
+# the plan's closing `## Source conditions` list (PLANNER). EXP-062/063: the
+# planner wrote 5 lines on each task, yet no gate script held one of the
+# S<n> checks the GATE prompt asks for, so the harness puts the lines in the
+# gate's and the verifier's own message
+SOURCE_MAX = 25
+SOURCE_GATE = (
+    "\n\n## Source conditions to check\nWhat the files the task cites state"
+    " (from the plan). Give each line its own check, with the id shown, that"
+    " quotes it and passes only when a deliverable states its value, edition,"
+    " date or named item.\n{lines}"
+)
+SOURCE_CHECK = (
+    "\n\n## Source conditions\nWhat the files the task cites state (from the"
+    " plan); check a deliverable states each one that bears on its"
+    " conclusions.\n{lines}"
+)
+# the plan's `## Source discrepancies` list, sent the same way. EXP-054/064
+# footing: the rubric items for a founding elevation, a drawing revision and a
+# liquid limit that two files give differently failed in both runs although
+# the worker and verifier prompts already ask for such differences
+DIFF_GATE = (
+    "\n\n## Source discrepancies to check\nItems two of the task's files give"
+    " differently (from the plan). Give each line its own check, with the id"
+    " shown, that passes only when a deliverable names both values and their"
+    " files and says what depends on which is right.\n{lines}"
+)
+DIFF_CHECK = (
+    "\n\n## Source discrepancies\nItems two of the task's files give"
+    " differently (from the plan); check a deliverable names each one that"
+    " bears on its conclusions, with both values and their files.\n{lines}"
+)
+
+
+def plan_section(plan, title, tag):
+  """The lines under the plan's `## <title>` heading, numbered `<tag><n>.`."""
+  m = re.search(rf"(?im)^(\W*){title}\W*$", plan or "")
+  if not m:
+    return ""
+  # a heading of the same or a higher level ends the list; under a bold or
+  # bare title, any heading or bold line after the first item does
+  level = m.group(1).count("#") or 9
+  found = []
+  for ln in plan[m.end():].splitlines():
+    h = re.match(r"\s*(#+)\s", ln)
+    if h and len(h.group(1)) <= level:
+      break
+    if level == 9 and found and re.fullmatch(r"\s*\*\*[^*]+\*\*:?\s*", ln):
+      break
+    ln = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", ln).strip()
+    if ln and not ln.startswith("#") and not re.fullmatch(
+        r"(?i)\W*(?:none(?: found| identified| noted)?|n/?a"
+        r"|no discrepanc(?:y|ies)(?: found)?)\W*", ln):
+      found.append(ln[:300])
+  return "\n".join(
+      f"{tag}{i}. {ln}" for i, ln in enumerate(found[:SOURCE_MAX], 1))
+
+
 # P3 mechanical acceptance check: where the gate script runs in the task
 # container, and how much of its output reaches the worker as gaps.
 # P4: a format helper written into the task container before the work phase,
@@ -1297,18 +1354,37 @@ client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
 PLANNER = """You plan an engineering task that another engineer will carry out in a Linux container with no internet \
 access. Inspect the task's files with your tools (bash starts in {workdir}), but do not create or change any file. \
 Then reply with the plan: each deliverable with its exact path and format, what it must contain, the data and method \
-to use, and how to check it."""
+to use, and how to check it. List too what the files do not settle -- a value, basis, record or decision the work \
+needs that no file holds, or that two files give differently -- naming the files checked. End the plan with a \
+section headed `## Source conditions`: open each file the task names or points to (letters, approvals, \
+specifications, reports, code excerpts, registers) and list, one line each, every condition, requirement, limit, \
+code edition, value, date or named item it states that bears on what the deliverable must conclude, with its file \
+and section. Then a section headed `## Source discrepancies`: for each value, elevation, date, revision, property \
+or named item the work relies on, compare it across every file that gives it -- a report against its test data, a \
+calculation against the drawing or report it cites, a cited revision against the document's own title block -- \
+and list, one line each, every one two files give differently, with both values and both files; write `none \
+found` if all agree."""
 
 WORKER = """You are an expert engineer working on a task in a Linux container with no internet access. Your tools \
 act inside it, and bash starts in {workdir}. A plan for the task follows it; use it, and correct it where the files \
-show it is wrong. Compute with code, not by hand. Keep a calculation ledger: each time you derive a figure the \
+show it is wrong. The deliverable states each line of the plan's `## Source conditions` that bears on its \
+conclusions, with the file it comes from -- the value, edition, date or named item itself, not only the topic. \
+It names too each line of the plan's `## Source discrepancies` that bears on them -- both values, both files, \
+and what depends on which is right. \
+Compute with code, not by hand. Keep a calculation ledger: each time you derive a figure the \
 task's files imply rather than state, append one tab-separated line to `/tmp/ple_ledger.tsv` -- id, deliverable \
 path, value, source files, formula -- converting units inside the computing code (in/ft, CF/CY, LF) and rounding \
 only where the task says to. Keep an assumptions ledger too: for every judgement of what the files mean (which \
 item a change belongs to, which quantity convention applies) and for every duty, acceptance or decision a cited \
 source states that the deliverable must reflect, append one tab-separated line to `/tmp/ple_assumptions.tsv` -- \
 statement, exact source citation (file, and sheet, row or section), the alternative reading considered, and why \
-this one was chosen. Write each deliverable exactly where and in the format the task \
+this one was chosen. Where the files do not settle something the work depends on -- a value, basis, record, \
+approval or determination -- or two files differ on it, the deliverable says so plainly: what is missing or in \
+conflict, which files were checked, and what therefore cannot be decided, accepted or released until it is \
+supplied. Never fill such a gap with a figure from another source, item or material, or a typical value, unless \
+the task says to, and then say it is assumed. Where nothing applies or a list comes out empty -- no margin \
+added, no item released, no document granting a right -- say that too rather than leave it out. \
+Write each deliverable exactly where and in the format the task \
 asks, then open it again to check it. Make Office files with their libraries (python-docx, openpyxl, python-pptx) \
 or LibreOffice (`soffice --headless --convert-to`), never by assembling the archive by hand or saving text under \
 the extension; check what the container has (`python3 -c 'import docx'`, `which soffice`) before deciding a \
@@ -1330,7 +1406,11 @@ the template or task names for it."""
 
 VERIFIER = """You check an engineer's work on a task in a Linux container. You get the task, the plan, and the \
 engineer's summary of what was delivered. Open every deliverable with your tools (bash starts in {workdir}) and check \
-it against the task: the path, the format, the entry paths inside an archive, every part the task asks for, and the key numbers, recomputed. Do not \
+it against the task: the path, the format, the entry paths inside an archive, every part the task asks for, and the key numbers, recomputed. \
+Where the files do not settle something a deliverable relies on, or two files differ on it, check the deliverable \
+says so instead of filling it in from another source or an assumed figure. Check too that it states each line \
+of the plan's `## Source conditions` and names each of its `## Source discrepancies` that bears on its \
+conclusions. Do not \
 create or change any file. If everything holds, reply with the single word PASS and nothing else. Otherwise reply \
 with a numbered list of the gaps, each specific enough to fix."""
 
@@ -1356,7 +1436,10 @@ sets, the yes or no conclusion, the named item -- never because a heading or a s
 exists. Where an ask says every, each or all, or points at a list the files hold (the conditions a basis \
 sets, the entries that differ, what a scope covers and what it does not), the script enumerates that \
 list from the source files and checks each member on its own line. Where a cited source states a \
-condition, inclusion, exclusion or limit that bears on an answer, check the deliverable says it. A check names an expected value only when the script computed it \
+condition, inclusion, exclusion or limit that bears on an answer, check the deliverable says it; where \
+the message lists source conditions to check, give each line its own check under its `S<n>` id that quotes \
+the line and passes only when the deliverable states its value, edition, date or named item; likewise each \
+listed source discrepancy under its `D<n>` id, passing only when the deliverable names both values. A check names an expected value only when the script computed it \
 that way; otherwise it checks that an answer is stated. Read Office files and PDFs as what they are, never with open() in text mode: a \
 .docx's text from `word/document.xml` (zipfile, tags stripped, table cells kept), an .xlsx through \
 openpyxl when it imports, a .pdf through `pdftotext` when present. Recompute, never reread: \
@@ -2647,6 +2730,18 @@ async def solve(session):
       until(1 - PLAN_SHARE),
   )
   await session.log(safe(f"plan: {plan[:1000]}"))
+  conds = plan_section(plan, "source conditions", "S")
+  diffs = plan_section(plan, "source discrepancies", "D")
+  await session.log(safe(
+      f"plan: {len(conds.splitlines())} source condition line(s)"
+      + (f"\n{conds}" if conds else "")))
+  await session.log(safe(
+      f"plan: {len(diffs.splitlines())} source discrepancy line(s)"
+      + (f"\n{diffs}" if diffs else "")))
+  src_gate = ((SOURCE_GATE.format(lines=conds) if conds else "")
+              + (DIFF_GATE.format(lines=diffs) if diffs else ""))
+  src_check = ((SOURCE_CHECK.format(lines=conds) if conds else "")
+               + (DIFF_CHECK.format(lines=diffs) if diffs else ""))
   await session.log("phase: work")
   formats = await install_formats(session)
   work = conversation(
@@ -2709,7 +2804,8 @@ async def solve(session):
             GATE + (FORMATS_NOTE if formats else ""), session,
             f"## Task\n{task}\n\n## Plan\n{plan}"
             + (f"\n\n## Files the task names (absolute)\n{paths}" if named
-               else ""),
+               else "")
+            + src_gate,
         )
         reply = await agent(
             session, gating, READ_ONLY + extra, until(CHECK_SHARE / 2)
@@ -2803,6 +2899,7 @@ async def solve(session):
         review = (
             f"## Task\n{task}\n\n## Plan\n{plan}\n\n## The engineer's"
             f" summary\n{summary}"
+            + src_check
         )
         verdict = await agent(
             session,
@@ -2878,6 +2975,7 @@ async def solve(session):
                   VERIFIER, session,
                   f"## Task\n{task}\n\n## Plan\n{plan}\n\n## The engineer's"
                   f" summary\n{summary}"
+                  + src_check
                   + REVIEW_NOTE.format(lines="\n".join(drop)),
               ),
               READ_ONLY + extra,
