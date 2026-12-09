@@ -280,9 +280,12 @@ class MockModel(BaseHTTPRequestHandler):
     MockModel.n += 1
     # $MOCK_FAIL_FROM/$MOCK_FAIL_TO inject HTTP failures for response
     # numbers in that inclusive range (0 disables).
+    # $MOCK_FAIL_MARK fails every call whose last message holds that text
+    mark = os.environ.get("MOCK_FAIL_MARK", "")
+    msgs = request.get("messages") or [{}]
     if int(os.environ.get("MOCK_FAIL_FROM", "0")) <= MockModel.n <= int(
         os.environ.get("MOCK_FAIL_TO", "0")
-    ):
+    ) or (mark and mark in str(msgs[-1].get("content", ""))):
       body = json.dumps({
           "error": {
               "message": os.environ.get("MOCK_FAIL_BODY", "injected failure")
@@ -584,7 +587,7 @@ async def run_case(name, env_add, cfg, api_key="mock-test-key"):
       "MOCK_CASE", "MOCK_FAIL_FROM", "MOCK_FAIL_TO", "MOCK_FAIL_STATUS",
       "MOCK_FAIL_BODY", "MOCK_DELAY", "MOCK_WINDOW", "MOCK_CTX_LIMIT",
       "MOCK_CTX_TRUNC", "MOCK_TOKEN_RATIO", "MOCK_REASONING",
-      "MOCK_HANG_AT", "MOCK_HANG_SEC", "MOCK_REVIEW_OUTS",
+      "MOCK_HANG_AT", "MOCK_HANG_SEC", "MOCK_REVIEW_OUTS", "MOCK_FAIL_MARK",
   ):
     if key in env_add:
       os.environ[key] = str(env_add[key])
@@ -1825,6 +1828,25 @@ async def main():
                     " template gap(s), 3 script FAIL line(s); best round 1:"
                     " 0, 0, 1", "rolled back to round 1"),
         name="best_rollback")
+
+  # best_fix_error: fix round 2's model call fails for good (EXP-066 offset:
+  # the context overflowed mid-fix and the run ended on a half-edited
+  # solution.py); the loop stops, the final check still runs and rolls back
+  # to round 1, and the evaluator gets `done`, not an error
+  ev, _ = await run_case(
+      "best_fix_error",
+      {"MOCK_CASE": "clean", "MOCK_FAIL_MARK": "FAIL b2",
+       "MOCK_FAIL_STATUS": 400, "MOCK_FAIL_BODY": "upstream exploded"},
+      {"gate_outs": outs, "best_out": "undid writes under /app since the"
+       " snapshot: removed 1 new file(s)"},
+  )
+  assert ev.best_guards == ["save", "restore"], (
+      f"best_fix_error: {ev.best_guards}")
+  check(ev, log_in=("phase: fix 2", "fix 2 stopped: BadRequestError",
+                    "final check: 0 missing, 0 format or template gap(s),"
+                    " 2 script FAIL line(s); best round 1: 0, 0, 1",
+                    "rolled back to round 1"),
+        log_not_in=("phase: gate 3", "harness error"), name="best_fix_error")
 
   # best_keep: the last fix round leaves the files better than any checked
   # round; nothing is rolled back (ties and better rounds replace the best)

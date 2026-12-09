@@ -3026,11 +3026,20 @@ async def solve(session):
             " nothing -- then reply with your updated summary."
         ),
     })
-    summary = (
-        await agent(session, work, TOOLS + extra, WRAP_UP_SEC, final=True)
-        or summary
-    )
     fixed_after = True
+    try:
+      summary = (
+          await agent(session, work, TOOLS + extra, WRAP_UP_SEC, final=True)
+          or summary
+      )
+    except openai.APIError as exc:
+      # EXP-066 mep-routing-offset: the fix round's context overflowed past
+      # what shortening could save, the run ended on a half-edited
+      # solution.py (ERR_EXEC) and the best round was never restored; stop
+      # fixing and let the final check below decide which files to keep
+      await session.log(safe(
+          f"fix {round_num} stopped: {type(exc).__name__}: {str(exc)[:300]}"))
+      break
   left = session.time_left()
   if best is not None and fixed_after and (
       left is None or left > FINAL_CHECK_SEC):
