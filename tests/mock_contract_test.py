@@ -21,6 +21,9 @@ faults) plus the protocol contract:
   gate_fallback gate emits no usable script     -> reviewer takes the round
   gate_exec     check prints no verdict lines   -> reviewer takes the round
   gate_stop     check PASSes a line, exits 1    -> repaired, not a PASS
+  gate_raise    check FAILs a line, then raises  -> repaired, gaps sent
+  gate_raise_twice  still raises after repair    -> FAIL count not ranked
+  format_py     delivered .py does not compile   -> FAIL FORMAT, fix round
   gate_exc      script's own error, unchanged   -> gate repairs, PASS
   repeat_fail   FAIL unchanged by a fix round   -> resent once, then dropped
   ctx_budget    tiny $CONTEXT_TOKENS window     -> results cut before call
@@ -197,6 +200,8 @@ class MockModel(BaseHTTPRequestHandler):
         MockModel.flags["saw_run_repair"] = True
       if "before finishing its checks" in last and "KeyError" in last:
         MockModel.flags["saw_stop_repair"] = True
+      if "raised an error after 1 FAIL" in last and "FAIL Q1" in last:
+        MockModel.flags["saw_raise_repair"] = True
       if "read like a Python error" in last and "already closed" in last:
         MockModel.flags["saw_exc_repair"] = True
       if "read like a Python error" in last and "file format" in last:
@@ -1107,6 +1112,12 @@ END-ISO-10303-21;
         rules = run("inspect", p("rules.ifc"))
         assert ("1x rule IfcFurniture.CorrectPredefinedType violated" in rules
                 ), f"formats: WHERE rules not checked:\n{rules}"
+    # EXP-070 mep-routing-offset: the delivered solution.py did not compile
+    open(p("solution.py"), "w").write("import sys\ndef main(:\n  pass\n")
+    open(p("ok.py"), "w").write("print('ok')\n")
+    pys = run("inspect", p("solution.py"), p("ok.py"))
+    assert "SYNTAX: line 2: invalid syntax" in pys and "compiles" in pys, (
+        f"formats: .py syntax not checked:\n{pys}")
     started = run("start", p("plan_template.dxf"), p("out/plan.dxf"))
     assert os.path.isfile(p("out/plan.dxf")), started
     assert "S-COLL" in started, f"formats: start lost a layer:\n{started}"
@@ -1341,6 +1352,42 @@ async def main():
   check(ev, log_in=("gate: script stopped after 1 PASS line(s)",
                     "gate: fixed script ready", "phase: verify 1"),
         name="gate_stop_twice")
+
+  # gate_raise: the script prints a FAIL line, then raises and exits 1
+  # (EXP-070 mep-routing-offset, every round); its FAIL line is not taken as
+  # the whole verdict: the traceback goes back to the gate once, and the
+  # fixed script's full verdict goes to the fix round
+  ev, _ = await run_case(
+      "gate_raise", {"MOCK_CASE": "clean"},
+      {"gate_outs": ["PASS Q0\nFAIL Q1: express_rules not used\nTraceback"
+                     " (most recent call last):\n  File \"/tmp/ple_gate.py\","
+                     " line 172, in main\nKeyError: 'IfcPipeSegment'",
+                     "FAIL Q1: express_rules not used\nFAIL Q2: no pipes",
+                     "PASS scripted-ok"],
+       "gate_exits": [1, 0, 0]},
+  )
+  assert MockModel.flags.get("saw_raise_repair"), "gate_raise: no repair"
+  check(ev, log_in=("gate: script raised after 1 FAIL and 1 PASS line(s)"
+                    " (exit 1:", "gate: script failed to run; asking for a fix",
+                    "gate: fixed script ready",
+                    "verdict: FAIL Q1: express_rules not used\nFAIL Q2",
+                    "phase: fix 1", "verdict: PASS"),
+        log_not_in=("phase: verify 1", "phase: fix 2"), name="gate_raise")
+
+  # gate_raise_twice: the fixed script raises too; its FAIL lines still go to
+  # each fix round, but a count cut short by the error never ranks the rounds
+  outs = [f"FAIL a{i}\nTraceback (most recent call last):\nKeyError: 'X'"
+          for i in range(1, 9)]
+  ev, _ = await run_case(
+      "gate_raise_twice", {"MOCK_CASE": "clean"},
+      {"gate_outs": outs, "gate_exits": [1]},
+  )
+  check(ev, log_in=("gate: script raised after 1 FAIL and 0 PASS line(s)",
+                    "verdict: FAIL a2", "phase: fix 5",
+                    "final check: 0 missing, 0 format or template gap(s),"
+                    " None script FAIL line(s); best round 5: 0, 0, None"),
+        log_not_in=("phase: verify 1", "rolled back"),
+        name="gate_raise_twice")
 
   # retry_429: six 429s exhaust the SDK, recover() retries once more
   ev, _ = await run_case(
@@ -1811,6 +1858,24 @@ async def main():
                     "verdict: FAIL FORMAT: /app/submission/model.ifc: SCHEMA:",
                     "phase: fix 1", "verdict: PASS"),
         log_not_in=("phase: fix 2",), name="format_relative")
+
+  # format_py: the gate passes but the delivered solution.py does not
+  # compile (EXP-070 mep-routing-offset: the grader ran it, ERR_EXEC); the
+  # format check looks at .py files in the deliverable folders too
+  syn = ("/app/output/solution.py\n  1039 bytes\n"
+         "  SYNTAX: line 12: invalid syntax: def main(:\n")
+  ev, _ = await run_case(
+      "format_py", {"MOCK_CASE": "clean"},
+      {"format_outs": [syn, ""],
+       "instruction": "Write output/solution.py that builds the model."},
+  )
+  inspects = [c for c in ev.execs if "ple_formats.py inspect" in c]
+  assert inspects and "-iname '*.py'" in inspects[0], (
+      f"format_py: {inspects[:1]}")
+  check(ev, log_in=("format check: 1 gap(s)",
+                    "verdict: FAIL FORMAT: /app/output/solution.py: SYNTAX:"
+                    " line 12", "phase: fix 1", "verdict: PASS"),
+        log_not_in=("phase: fix 2",), name="format_py")
 
   # best_rollback: round 1 has the fewest FAIL lines; every later round is
   # worse and so is the unchecked last fix round, so the final check rolls

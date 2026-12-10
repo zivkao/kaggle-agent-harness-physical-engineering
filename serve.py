@@ -1056,9 +1056,18 @@ def inspect_zip(path, data):
                     print(" in the zip: %s" % i.filename)
                     run(KINDS[ext], tmp.name)
 
+def inspect_py(path, data):
+    try:
+        compile(data, path, "exec")
+    except SyntaxError as exc:
+        print("  SYNTAX: line %s: %s: %s" % (
+            exc.lineno, exc.msg, (exc.text or "").strip()[:120]))
+    else:
+        print("  compiles")
+
 KINDS = {".dxf": inspect_dxf, ".ifc": inspect_ifc, ".xlsx": inspect_xlsx,
          ".xlsm": inspect_xlsx, ".docx": inspect_docx, ".json": inspect_json,
-         ".csv": inspect_csv, ".zip": inspect_zip}
+         ".csv": inspect_csv, ".zip": inspect_zip, ".py": inspect_py}
 
 def run(fn, path):
     with open(path, "rb") as f:
@@ -1398,7 +1407,8 @@ deliverable, where it is, and the key results."""
 FORMATS_NOTE = """ `python3 /tmp/ple_formats.py inspect <file>...` shows a file as a program reads it -- \
 whether a .dxf opens and which layers its entities sit on, an .ifc's schema, units, classes and spatial tree \
 (IfcProject > IfcSite > IfcBuilding > IfcBuildingStorey, with what each holds), an .xlsx's sheets, header rows, \
-formulas and error values, a .docx's headings, a .json's keys, and each of these inside a .zip."""
+formulas and error values, a .docx's headings, a .json's keys, whether a .py compiles, and each of these inside a \
+.zip."""
 FORMATS_WORK = FORMATS_NOTE + """ Run it on every deliverable you write and fix what it shows. Where the task \
 gives a template for a file, start that file from it -- `python3 /tmp/ple_formats.py start <template> <output>` \
 -- and fill it in, keeping its layer names, sheet names, headers and keys; put each drawing entity on the layer \
@@ -2275,11 +2285,13 @@ async def format_gaps(session, named):
 
   Covers each named file (a zip's files too), every .ifc or .dxf in a named
   file's folder (EXP-046 mep-routing: the named file was the script, the IFC
-  it wrote sat beside it), and every .ifc or .dxf in an output, outputs,
+  it wrote sat beside it), and every .ifc, .dxf or .py in an output, outputs,
   submission or deliverables folder under the working directory (EXP-047:
   tasks that name `submission/model.ifc` or `output/solution.py` without a
-  leading slash left `named` empty and the check never ran). A check that
-  cannot run reports nothing.
+  leading slash left `named` empty and the check never ran; EXP-070
+  mep-routing-offset: the last fix round left `output/solution.py` with a
+  syntax error, which no check saw and the grader ran). A check that cannot
+  run reports nothing.
 
   Args:
     session: Active `taskbridge.Session` connected to the task container.
@@ -2289,6 +2301,7 @@ async def format_gaps(session, named):
     `FAIL FORMAT` lines from `format_lines`.
   """
   models = "\\( -iname '*.ifc' -o -iname '*.dxf' \\)"
+  written = "\\( -iname '*.ifc' -o -iname '*.dxf' -o -iname '*.py' \\)"
   parts = []
   if named:
     parts.append("printf '%s\\n' " + " ".join(shlex.quote(p) for p in named))
@@ -2297,7 +2310,7 @@ async def format_gaps(session, named):
     parts.append(f"find {dirs} -maxdepth 1 -type f {models}")
   outs = " -o ".join(f"-ipath '*/{d}/*'" for d in OUT_DIRS)
   parts.append(
-      f"find {shlex.quote(session.workdir)} -maxdepth 6 -type f {models}"
+      f"find {shlex.quote(session.workdir)} -maxdepth 6 -type f {written}"
       f" \\( {outs} \\) -not -ipath '*/template*'"
   )
   try:
@@ -2366,7 +2379,9 @@ async def gate_run(session, script):
     when some do, or None when the run printed no verdict lines, exited
     nonzero with no FAIL line, or a FAIL line shows the check's own tooling
     is missing (`CHECK_BROKE`); `crash` then says what the
-    script printed, for the gate's repair turn ("" otherwise).
+    script printed, for the gate's repair turn ("" otherwise). A script that
+    printed FAIL lines and then raised returns both: the FAIL lines, and a
+    `crash` saying its checks did not finish.
   """
   try:
     await session.write_file(GATE_PATH, script)
@@ -2414,7 +2429,26 @@ async def gate_run(session, script):
         safe(f"gate: check itself failed ({broke[0][:200]})")
     )
     return None, f"its own tooling is missing:\n{broke[0][:500]}"
-  return "\n".join(fails[:GATE_MAX_FAILS])[:GATE_GAP_CHARS], ""
+  verdict = "\n".join(fails[:GATE_MAX_FAILS])[:GATE_GAP_CHARS]
+  # EXP-070 mep-routing-offset: the script printed one FAIL line, then
+  # raised (Traceback, exit 1) in every round; the FAIL line went out as the
+  # whole verdict, the checks after it never ran, the script was never
+  # repaired, and its 1 FAIL line ranked the rounds. The FAIL lines still
+  # go to the fix round; `crash` asks for a repair and marks the count as
+  # incomplete (see `solve`).
+  if result.get("exit_code") != 0 and any(
+      ln.startswith("Traceback (most recent call last)") for ln in lines):
+    await session.log(safe(
+        f"gate: script raised after {len(fails)} FAIL and {len(passes)}"
+        f" PASS line(s) (exit {result['exit_code']}:"
+        f" {' '.join(lines[-2:])[:200]})"
+    ))
+    shown = "\n".join(lines[-GATE_CRASH_LINES:])[-GATE_GAP_CHARS:]
+    return verdict, (
+        f"it raised an error after {len(fails)} FAIL and {len(passes)} PASS"
+        f" line(s), before finishing its checks; its last output:\n{shown}"
+    )
+  return verdict, ""
 
 
 def conversation(system, session, prompt):
@@ -2910,7 +2944,8 @@ async def solve(session):
     finally:
       if saved:
         await guard(session, "restore")
-    script_n = fail_count(verdict) if by_script else None
+    # a script that raised partway counted only the checks before the error
+    script_n = fail_count(verdict) if by_script and not crash else None
     fixed_after = False  # this round checks what every fix round wrote
     # a named file that is missing or does not open fails the round whatever
     # the check said
@@ -3049,11 +3084,12 @@ async def solve(session):
     if best["script"] is not None and check_script is not None:
       saved = await guard(session, "save")
       try:
-        final_verdict, _ = await gate_run(session, check_script)
+        final_verdict, final_crash = await gate_run(session, check_script)
       finally:
         if saved:
           await guard(session, "restore")
-      script_n = None if final_verdict is None else fail_count(final_verdict)
+      script_n = (None if final_verdict is None or final_crash
+                  else fail_count(final_verdict))
     _, _, shape = await template_gaps(session, named)
     now = {
         "missing": len(await missing_files(session, named)),
