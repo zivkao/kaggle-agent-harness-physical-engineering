@@ -28,7 +28,8 @@
    recorded duty must be stated in the deliverable (P3-03/P3-04).
    The harness compiles it, runs it in the task
    container and sends its `FAIL` lines back to the worker for up to
-   `MAX_FIX_ROUNDS` rounds while sufficient time remains. For any round
+   `MAX_FIX_ROUNDS` rounds while sufficient time remains; each round is asked
+   to wrap up after `FIX_ROUND_SHARE` of the task's time (P6-04). For any round
    with no usable check, the verifier instead inspects the deliverables
    by hand and replies `PASS` or lists specific gaps.
 
@@ -60,7 +61,8 @@ EFFORT = os.environ.get("REASONING_EFFORT") or (
 )
 # a fix round wraps up this long before the time limit, and a wrap-up call may
 # take as long
-WRAP_UP_SEC = 240
+# ($WRAP_UP_SEC overrides it, for the mock tests only)
+WRAP_UP_SEC = float(os.environ.get("WRAP_UP_SEC", "240"))
 # A model call with no reply after this long is stopped and sent again: the
 # evaluation server drops a call silent for 1800 s, and EXP-039's longest
 # answered call (3,881 calls) took 663 s. $CALL_TIMEOUT_SEC overrides it.
@@ -196,6 +198,7 @@ NAMED_FILE = re.compile(
     r"(?<![\w.:/])/(?:[\w.\-]+/)*[\w.\-]+\.[A-Za-z][A-Za-z0-9]{0,4}\b"
 )
 MAX_NAMED = 20
+NAMED_SCRIPT = re.compile(r"([A-Za-z0-9_-]+\.py)\b")
 MISSING = (
     "These files the task asks for are missing, empty or do not open as their"
     " type:\n{files}\n\nWrite them now with your tools, then reply with your"
@@ -510,8 +513,8 @@ PLAN_SHARE = 0.1
 # fixing
 CHECK_SHARE = 0.25
 # a check or a fix round starts only with this long to work before its own
-# wrap-up
-MIN_STEP_SEC = 120
+# wrap-up ($MIN_STEP_SEC overrides it, for the mock tests only)
+MIN_STEP_SEC = float(os.environ.get("MIN_STEP_SEC", "120"))
 # EXP-039/041: runs ended with FAIL lines left and over 5 h of 6 h unused
 # (two rounds spent, or every line dropped as unchanged); more rounds run
 # only while gaps remain and the time checks allow
@@ -523,6 +526,13 @@ MAX_FIX_ROUNDS = 5
 # overrides it.
 RESEND_SHARE = float(os.environ.get("RESEND_SHARE", "0.5"))
 GAP_SENDS = 2
+# P6-04 (EXP-070 vs EXP-054): a fix round had no limit of its own -- it could
+# run until the task's wrap-up -- and 8-9 runaway rounds (96-261 calls each)
+# took 66% of the fix rounds' model time, 9 of them then rolled back. A fix
+# round is asked to wrap up once it has used this share of the task's time
+# (6 h task: about 45 min); 0 or less, or no time limit, leaves it uncapped.
+# $FIX_ROUND_SHARE overrides it.
+FIX_ROUND_SHARE = float(os.environ.get("FIX_ROUND_SHARE", "0.125"))
 UNCHANGED_NOTE = (
     "\n\nYour last fix round left these lines exactly as they were:\n"
     "{lines}\nBefore editing again, run the check yourself or open the"
@@ -2053,6 +2063,12 @@ async def deliverable_sizes(session, named):
   return sizes
 
 
+def named_scripts(task):
+  """Returns the .py file names `task` mentions (`output/solution.py` ->
+  `solution.py`), in order, without repeats."""
+  return list(dict.fromkeys(NAMED_SCRIPT.findall(task)))[:MAX_NAMED]
+
+
 def named_files(task):
   """Returns the absolute file paths `task` names, in order, without repeats.
 
@@ -2280,28 +2296,32 @@ def format_lines(output):
   return list(dict.fromkeys(g[:500] for g in done))
 
 
-async def format_gaps(session, named):
+async def format_gaps(session, named, scripts=()):
   """Runs `inspect` on the deliverables and the models beside them.
 
   Covers each named file (a zip's files too), every .ifc or .dxf in a named
   file's folder (EXP-046 mep-routing: the named file was the script, the IFC
-  it wrote sat beside it), and every .ifc, .dxf or .py in an output, outputs,
-  submission or deliverables folder under the working directory (EXP-047:
-  tasks that name `submission/model.ifc` or `output/solution.py` without a
-  leading slash left `named` empty and the check never ran; EXP-070
-  mep-routing-offset: the last fix round left `output/solution.py` with a
-  syntax error, which no check saw and the grader ran). A check that cannot
-  run reports nothing.
+  it wrote sat beside it), and every .ifc or .dxf, and each .py the task
+  names, in an output, outputs, submission or deliverables folder under the
+  working directory (EXP-047: tasks that name `submission/model.ifc` or
+  `output/solution.py` without a leading slash left `named` empty and the
+  check never ran; EXP-070 mep-routing-offset: the last fix round left
+  `output/solution.py` with a syntax error, which no check saw and the grader
+  ran). Only named scripts: EXP-072 offset wrote `solution.py_part1.py`...
+  fragments beside the script, which do not compile alone, and two fix
+  rounds went to them. A check that cannot run reports nothing.
 
   Args:
     session: Active `taskbridge.Session` connected to the task container.
     named: Absolute paths from `named_files`.
+    scripts: File names from `named_scripts`.
 
   Returns:
     `FAIL FORMAT` lines from `format_lines`.
   """
   models = "\\( -iname '*.ifc' -o -iname '*.dxf' \\)"
-  written = "\\( -iname '*.ifc' -o -iname '*.dxf' -o -iname '*.py' \\)"
+  written = "\\( -iname '*.ifc' -o -iname '*.dxf'" + "".join(
+      f" -o -name {shlex.quote(n)}" for n in scripts) + " \\)"
   parts = []
   if named:
     parts.append("printf '%s\\n' " + " ".join(shlex.quote(p) for p in named))
@@ -2506,7 +2526,7 @@ async def setup_mcp(session):
     await session.log(f"mcp {name}: {len(tools)} tools")
 
 
-async def agent(session, messages, tools, until, final=False):
+async def agent(session, messages, tools, until, final=False, shown=None):
   """Runs the tool-calling loop on `messages` until the model answers.
 
   Prompts the model to wrap up immediately once fewer than `until` seconds
@@ -2520,6 +2540,11 @@ async def agent(session, messages, tools, until, final=False):
     until: Remaining task time threshold (in seconds) at which this step wraps
       up.
     final: Whether to record responses in `session.final_message`.
+    shown: Threshold the "minutes left for this step" note counts down to;
+      `until` when `None`. A fix round's own time cap is not shown, since
+      seeing ~45 minutes instead of the task's time left made fix rounds
+      shorter even when the cap never fired (EXP-074/075 seismic: 0 twice,
+      after nine non-zero runs).
 
   Returns:
     The final text response produced by this agent step.
@@ -2709,8 +2734,9 @@ async def agent(session, messages, tools, until, final=False):
           {"role": "tool", "tool_call_id": call["id"], "content": content}
       )
     if left is not None:
+      end = until if shown is None else shown
       messages[-1]["content"] += (
-          f"\n[{int((session.time_left() - until) // 60)} minutes left for this"
+          f"\n[{int((session.time_left() - end) // 60)} minutes left for this"
           " step]"
       )
 
@@ -2786,6 +2812,7 @@ async def solve(session):
       session, work, TOOLS + extra, until(CHECK_SHARE), final=True
   )
   named = named_files(task)
+  scripts = named_scripts(task)
   missing = await missing_files(session, named)
   faults = "\n".join(f"- {p} {why}" for p, why in missing.items())
   if named:
@@ -2959,7 +2986,7 @@ async def solve(session):
           f" {len(shape)} gap(s)"
       )
     # and so does a file the format helper finds a parse or schema fault in
-    form = await format_gaps(session, named) if formats else []
+    form = await format_gaps(session, named, scripts) if formats else []
     if round_num == 1 and formats:
       await session.log(f"format check: {len(form)} gap(s)")
     if missing or shape or form:
@@ -3062,11 +3089,24 @@ async def solve(session):
         ),
     })
     fixed_after = True
+    # the round's own time cap: wrap up when it has used total * share of the
+    # time, but never later than the plain WRAP_UP_SEC point
+    round_until = WRAP_UP_SEC
+    left_now = session.time_left()
+    if total is not None and FIX_ROUND_SHARE > 0 and left_now is not None:
+      round_until = max(WRAP_UP_SEC, left_now - total * FIX_ROUND_SHARE)
     try:
       summary = (
-          await agent(session, work, TOOLS + extra, WRAP_UP_SEC, final=True)
+          await agent(session, work, TOOLS + extra, round_until, final=True,
+                      shown=WRAP_UP_SEC)
           or summary
       )
+      left_now = session.time_left()
+      if (round_until > WRAP_UP_SEC and left_now is not None
+          and left_now < round_until):
+        await session.log(safe(
+            f"fix {round_num}: hit its time cap"
+            f" ({int(total * FIX_ROUND_SHARE)} s)"))
     except openai.APIError as exc:
       # EXP-066 mep-routing-offset: the fix round's context overflowed past
       # what shortening could save, the run ended on a half-edited
@@ -3094,7 +3134,7 @@ async def solve(session):
     now = {
         "missing": len(await missing_files(session, named)),
         "shape": len(shape) + len(
-            await format_gaps(session, named) if formats else []),
+            await format_gaps(session, named, scripts) if formats else []),
         "script": script_n,
         "sizes": await deliverable_sizes(session, named),
     }

@@ -21,6 +21,7 @@ faults) plus the protocol contract:
   gate_fallback gate emits no usable script     -> reviewer takes the round
   gate_exec     check prints no verdict lines   -> reviewer takes the round
   gate_stop     check PASSes a line, exits 1    -> repaired, not a PASS
+  fix_round_cap  fix round that never ends       -> capped, gate 2 runs
   gate_raise    check FAILs a line, then raises  -> repaired, gaps sent
   gate_raise_twice  still raises after repair    -> FAIL count not ranked
   format_py     delivered .py does not compile   -> FAIL FORMAT, fix round
@@ -39,6 +40,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -95,7 +97,18 @@ class MockModel(BaseHTTPRequestHandler):
           json.loads(arguments)
         except ValueError:
           MockModel.flags["bad_args"] = True
+    if case == "fix_round_cap" and "A reviewer checked" in json.dumps(messages):
+      # the minutes-left notes a fix round sees: counted to the task's
+      # wrap-up they read >= 1 on the 130 s clock, counted to the round's
+      # 6.5 s cap they would read 0
+      shown = re.findall(r"\[(-?\d+) minutes left for this step\]",
+                         str(messages[-1].get("content") or ""))
+      if shown and messages[-1].get("role") == "tool":
+        MockModel.flags.setdefault("fix_minutes", []).append(int(shown[-1]))
     if request.get("tool_choice") == "none":  # a wrap-up call
+      if case == "fix_round_cap" and role == "worker" and call >= 3:
+        MockModel.flags["cap_secs"] = (
+            time.monotonic() - MockModel.flags.get("cap_start", 0))
       return {"role": "assistant", "content": "wrapped up: partial work"}
     if case == "cancel":
       return self.tool("bash", {"command": "echo spin"})
@@ -181,6 +194,10 @@ class MockModel(BaseHTTPRequestHandler):
         return self.tool(
             "write_file", {"path": "/app/out.txt", "content": "x" * 30000}
         )
+      if case == "fix_round_cap" and call >= 3:  # a fix round that never ends
+        if call == 3:
+          MockModel.flags["cap_start"] = time.monotonic()
+        return self.tool("bash", {"command": f"echo spin {call}"})
       if case == "fix_round" and call >= 3:  # the fix round and its answer
         if call == 3:
           return self.tool("bash", {"command": "printf '\\n' >> /app/out.txt"})
@@ -1293,6 +1310,29 @@ async def main():
         log_not_in=("phase: verify",), final_in=("summary fixed",),
         name="fix_round")
 
+  # fix_round_cap (P6-04): a fix round that keeps calling tools is asked to
+  # wrap up after FIX_ROUND_SHARE of the 130 s clock (6.5 s), not at the
+  # task's own wrap-up (3 s before the end), and gate 2 then runs; its
+  # minutes-left notes still count to the task's wrap-up, not to the cap
+  # (EXP-074/075)
+  ev, _ = await run_case(
+      "fix_round_cap",
+      {"MOCK_CASE": "fix_round_cap", "MOCK_DELAY": "1", "WRAP_UP_SEC": "3",
+       "MIN_STEP_SEC": "1", "FIX_ROUND_SHARE": "0.05"},
+      {"agent_timeout_sec": 130,
+       "gate_outs": ["FAIL g1: out.txt needs a trailing newline",
+                     "PASS scripted-ok"]},
+  )
+  assert MockModel.flags.get("saw_gap"), "fix_round_cap: no fix round"
+  cap_secs = MockModel.flags.get("cap_secs", 0)
+  assert 4 <= cap_secs <= 20, f"fix_round_cap: wrapped after {cap_secs} s"
+  minutes = MockModel.flags.get("fix_minutes") or [0]
+  assert min(minutes) >= 1, (
+      f"fix_round_cap: the minutes-left notes showed the cap: {minutes}")
+  check(ev, log_in=("phase: fix 1", "fix 1: hit its time cap (6 s)",
+                    "phase: gate 2"),
+        max_secs=50, name="fix_round_cap")
+
   # gate_fallback: the gate answers prose; the read-only reviewer takes
   # the round instead and passes
   ev, _ = await run_case("gate_fallback", {"MOCK_CASE": "gate_fallback"}, {})
@@ -1853,7 +1893,8 @@ async def main():
   )
   inspects = [c for c in ev.execs if "ple_formats.py inspect" in c]
   assert inspects and "find /app -maxdepth 6" in inspects[0] and (
-      "'*/submission/*'" in inspects[0]), f"format_relative: {inspects[:1]}"
+      "'*/submission/*'" in inspects[0]) and "-name" not in inspects[0].split(
+      "-maxdepth 6")[1].split("-ipath")[0], f"format_relative: {inspects[:1]}"
   check(ev, log_in=("format check: 1 gap(s)",
                     "verdict: FAIL FORMAT: /app/submission/model.ifc: SCHEMA:",
                     "phase: fix 1", "verdict: PASS"),
@@ -1869,9 +1910,11 @@ async def main():
       {"format_outs": [syn, ""],
        "instruction": "Write output/solution.py that builds the model."},
   )
+  # only the script the task names, not every .py beside it (EXP-072: the
+  # worker's solution.py_part1.py... fragments took two fix rounds)
   inspects = [c for c in ev.execs if "ple_formats.py inspect" in c]
-  assert inspects and "-iname '*.py'" in inspects[0], (
-      f"format_py: {inspects[:1]}")
+  assert inspects and "-o -name solution.py" in inspects[0] and (
+      "'*.py'" not in inspects[0]), f"format_py: {inspects[:1]}"
   check(ev, log_in=("format check: 1 gap(s)",
                     "verdict: FAIL FORMAT: /app/output/solution.py: SYNTAX:"
                     " line 12", "phase: fix 1", "verdict: PASS"),
