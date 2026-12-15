@@ -11,6 +11,7 @@
 - **WSL 舊 repo `~/projects/ple-solo-harness`（及 `-quick` worktree）停止使用**，保留不刪作備份；不得再在那裡 commit，否則兩邊分岔。
 - **執行面仍在 WSL `Ubuntu`**：Docker、Harbor、uv、官方 kit（`~/projects/ple-reference`）、資料（`~/projects/ple-data`）、`local.env`、LiteLLM（`~/projects/model_proxy`）、run 目錄都不動。Windows 端以 `C:\Program Files\WSL\wsl.exe -d Ubuntu -u zivkao -e bash -c '...'` 驅動，`kit check`／`eval/run.py` 的 entry 參數改用 `/mnt/d/project/vide-coding/ple-solo-harness`。Windows 本身沒有 uv／Docker。
 - **模型**：Windows 本機 llama-server router（`127.0.0.1:8090`，preset `D:\llama-model\models.ini`，Gemma 4 26B 128K；啟動 `D:\llama-model\start-llama.ps1`），WSL mirrored loopback 可直達。2026-11-24 以前是 Ollama 0.40.17（`127.0.0.1:11434`）。見日誌（五十四）；Ollama 時期見日誌（二十九）。
+- **本機題目環境改動（2026-12-14，使用者同意）**：5 題 Nextcloud／OpenProject 題（backfeed、permission-to-operate、pre-application、solar-supplemental、solar-witness）的 `~/projects/ple-data/tasks/<t>/environment/tools/mcp_servers/nextcloud_browser/scripts/install.sh` 把 Collabora 金鑰網址 `https://collaboraoffice.com/downloads/gpg/...` 改成 `https://www.collaboraoffice.com/downloads/gpg/...`（前者轉到回 HTTP 500 的 `www.collaboraonline.com`）。只改這一行，原檔在 `~/projects/collabora-orig/<t>.install.sh`；harness 未動、不影響正式評測（日誌（一百零一）、（一百零二））。
 - **磁碟防護（R-016）**：WSL 虛擬磁碟在 D 槽、只長不縮。每次發射前 `bash ~/projects/disk_guard.sh 40 || exit 1`；監控一律用 `~/projects/watch_run_disk.sh <python_pid> <log> 10`；Docker 建置快取上限 20 GB（`/etc/docker/daemon.json`）。
 
 ## 2026-11-19 版（歷史）
