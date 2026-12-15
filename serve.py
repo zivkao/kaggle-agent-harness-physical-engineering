@@ -63,6 +63,11 @@ EFFORT = os.environ.get("REASONING_EFFORT") or (
 # take as long
 # ($WRAP_UP_SEC overrides it, for the mock tests only)
 WRAP_UP_SEC = float(os.environ.get("WRAP_UP_SEC", "240"))
+# dev only: run the task on a clock of this many seconds (unset or 0: the
+# evaluator's limit). The budget sweep for the Writeup's score-vs-compute
+# curve runs the same tasks under several caps; it only ever shortens the
+# evaluator's limit, never extends it
+BUDGET_SEC = float(os.environ.get("PLE_BUDGET_SEC") or 0)
 # A model call with no reply after this long is stopped and sent again: the
 # evaluation server drops a call silent for 1800 s, and EXP-039's longest
 # answered call (3,881 calls) took 663 s. $CALL_TIMEOUT_SEC overrides it.
@@ -2750,6 +2755,13 @@ async def solve(session):
   Returns:
     The final summary message from the worker.
   """
+  if BUDGET_SEC > 0:
+    left = session.time_left()
+    if left is None or left > BUDGET_SEC:
+      session.deadline = time.monotonic() + BUDGET_SEC
+      note = f"budget: clock capped at {BUDGET_SEC:.0f} s (PLE_BUDGET_SEC)"
+      taskbridge.trace(note)  # serve.log, next to the evaluator's limit
+      await session.log(note)
   total = session.time_left()
   CTX_SEEN.clear()  # list ids of an earlier task's conversations may recur
 

@@ -13,6 +13,7 @@ faults) plus the protocol contract:
   retry_429     six 429s, then health           -> recovered, done
   retry_dead    every call 400 (no retry fit)   -> error frame, bounded
   timeout_wrap  slow model, 6 s task clock      -> done before 12 s
+  budget_cap    3600 s clock, $PLE_BUDGET_SEC=6  -> capped, done before 12 s
   tool_error    exec exits 1                    -> model sees it, run ends
   context_full  400 "prompt is too long"        -> old results cut, done
   cancel        cancel mid-work                 -> done within 10 s
@@ -1454,6 +1455,17 @@ async def main():
       {"agent_timeout_sec": 6},
   )
   check(ev, max_secs=12, name="timeout_wrap")
+
+  # budget_cap (P6-04 budget sweep): the evaluator allows 3600 s but
+  # $PLE_BUDGET_SEC=6 puts the run on a 6 s clock, so the same slow model
+  # ends as bounded as timeout_wrap
+  ev, _ = await run_case(
+      "budget_cap",
+      {"MOCK_CASE": "clean", "MOCK_DELAY": "4", "PLE_BUDGET_SEC": "6"},
+      {"agent_timeout_sec": 3600},
+  )
+  check(ev, log_in=("budget: clock capped at 6 s",), max_secs=12,
+        name="budget_cap")
 
   # tool_error: a failed exec reaches the model, the run continues
   ev, _ = await run_case("tool_error", {"MOCK_CASE": "clean"},

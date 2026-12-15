@@ -202,6 +202,10 @@ Spearman（分數對輸入 token）＝ −0.36，（分數對秒數）＝ −0.3
 - 記錄：每題 `score`、`seconds`、`tokens.input／output`、修正輪數與是否用完時間（`serve.log` 的 `phase: fix N`、`hit its time cap`）。
 - 判讀：以 4 點的題組平均畫曲線；因單次雜訊約 ±0.03，若 1 h 到 6 h 的差小於 0.03，才可說接近 plateau，且要註明只有 1 次重複。能再加一輪就對 1 h 重跑一次，估計重複雜訊。
 - 要先確認的事：評測 kit 是否能覆寫 `agent_timeout`（或要加一個只給實驗用的環境變數縮放 `Session.deadline`，需另行核准；`serve.py` 目前沒有）；token 預算軸（例如 `MAX_OUTPUT_TOKENS`）可作第二組，但先做時間軸。
+  - 2026-12-16 更新：kit 不能覆寫（`eval/run.py` 固定 `spec.AGENT_TIMEOUT_SEC`），已加開發用 `PLE_BUDGET_SEC`（`serve.py` 的 `solve()` 開頭把 `session.deadline` 縮到此秒數；只縮不延；未設定＝原行為；mock `budget_cap`）。實驗用 `~/projects/exp081.sh`，每組一份 entry 複本，在 `submission.yaml` 加 `env: PLE_BUDGET_SEC`。
+- 解讀限制（reviewer 2026-12-16）：
+  - 上限是軟性的：時間到了只會讓 harness 自己收尾，不會強制中斷；最後開始的一個 exec 可能多跑最多約 120 s（guard／format 類 300 s）。15 min 組因此可能超時約 13%，x 軸改用實際秒數或 token 數，或兩者都記。
+  - `WRAP_UP_SEC` 240、`MIN_STEP_SEC` 120、`FINAL_CHECK_SEC` 90 是絕對秒數，不隨上限縮放。15 min 組的 gate 需要剩 ≥ 232.5 s 才能開始，而 worker 在剩 225 s 時收尾，所以除非 worker 提早完成，否則只會跑 plan＋work；30 min 組起 gate 才能跑。Writeup 要寫明這點。
 
 ---
 

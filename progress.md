@@ -30,7 +30,7 @@
    - EXP-053：data-center 首次通過評分器幾何讀取，只剩比例（`scale_implausible`）。IFC 兩題的格式障礙皆已移除（日誌（八十七））。待辦：gate 同一行送滿後提早結束、剩餘時間沒用到。
 2. **全量 29 題檢查點 EXP-054（12/03 23:16 發射、12/05 06:45 完成）**：`346b9d4`；可比較的 23 題平均 **0.0674 vs EXP-039 0.0619**；29 題平均 0.0535，差距全來自 6 題環境失敗（engineers 卡死中止、foundation judge 解析失敗、4 題 OpenProject 映像建置失敗）（日誌（八十八））。**補跑 EXP-055**：OpenProject 4 題仍建置失敗——Docker bridge 網路連 github.com 被 reset（host 網路與 gitlab 正常），本機網路問題、修法待定；foundation 補跑 0.0188（EXP-039 0.056）、engineers 補跑（EXP-057）0.0652（同 EXP-039）；併入後 25 題（扣 OpenProject 4 題）**0.0654 vs 0.0618**。**OpenProject 4 題補跑 EXP-060**（`b2f75d1`）：建置失敗原因是 VPN，關掉後 4 題都正常交付；solar-supplemental 0.0390、solar-witness 0.1493，permission-to-operate 與 pre-application 因本機 judge 視窗不夠（210K > 131K token）無分，非 harness 問題。29 題合併 **0.0629**（EXP-039 0.0673）；扣 judge 溢出兩題的 27 題 **0.0675 vs 0.0684**（日誌（九十））。
 3. **12/07–12/13 緩衝週**：P5-03 scorecard 與 P5-05 三個通用修復已完成（日誌（九十一）～（九十五））；P5-04 回歸題組已建（核心 7 題基準 0.1116，日誌（九十六））；P5-02 離線重評可重現（EXP-069，日誌（九十七））；P5-06 第二次全量 EXP-070 提前完成：可比 24 題 0.0654 vs 0.0613、輸入 token +48%，Nextcloud／OpenProject 5 題因外部環境（映像缺 pg13、Collabora 金鑰網址 HTTP 500）沒量到（日誌（九十八））；之後每次改 harness 先跑核心 7 題。
-4. **12/14–12/20**：P5 已提前完成；待辦——環境題 5 題已補跑（經同意改本機 Collabora 金鑰網址，EXP-078：3 題有分、2 題本機 judge 溢出，日誌（一百零一）、（一百零二））、P6 的 token／時間效率；EXP-070 看到的兩個通用缺口已修（gate 腳本 FAIL 後當掉→請修且不拿截斷的計數排名；只對題目提到的 `.py` 做語法檢查；EXP-072／073，日誌（九十九）），les-mesh 的錯是 planner 取錯來源、不是 gate 不查數值，暫不處理；P6-04 修正輪時間上限已實作（`FIX_ROUND_SHARE`＋提示倒數 `shown`，EXP-074～076，日誌（一百））：分數驗證過（核心 7 題 0.0957，掉分的 fire-test／seismic 在 EXP-076 回復），但 12 題次 0 次觸發上限，省時效果待下一次全量確認；同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
+4. **12/14–12/20**：P5 已提前完成；待辦——環境題 5 題已補跑（經同意改本機 Collabora 金鑰網址，EXP-078：3 題有分、2 題本機 judge 溢出，日誌（一百零一）、（一百零二））、P6 的 token／時間效率；EXP-070 看到的兩個通用缺口已修（gate 腳本 FAIL 後當掉→請修且不拿截斷的計數排名；只對題目提到的 `.py` 做語法檢查；EXP-072／073，日誌（九十九）），les-mesh 的錯是 planner 取錯來源、不是 gate 不查數值，暫不處理；P6-04 修正輪時間上限已實作（`FIX_ROUND_SHARE`＋提示倒數 `shown`，EXP-074～076，日誌（一百））：分數驗證過（核心 7 題 0.0957，掉分的 fire-test／seismic 在 EXP-076 回復），上限在 EXP-079 data-center 首次觸發（fix 1，2699 s），兩題分數同 EXP-070；累計 14 題次 1 次，省時效果無法單獨歸因（日誌（一百零三））；同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 
 排程依據：日誌（七十）。
 
@@ -177,7 +177,7 @@
 - [ ] `P6-01` 模型 A/B。
 - [ ] `P6-02` prompt/context/cache A/B。
 - [ ] `P6-03` workflow routing by task features。
-- [ ] `P6-04` token/time/tool-call efficiency（實作見日誌（一百），省時待驗）。
+- [ ] `P6-04` token/time/tool-call efficiency（實作見日誌（一百）；EXP-079 首次觸發上限、分數不變，日誌（一百零三）；省時無法單獨歸因，待預算實驗）。
 - [ ] `P6-05` 三次重跑 mean/std/zero-rate 報告。
 
 驗證證據：待補。
