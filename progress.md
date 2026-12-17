@@ -31,6 +31,7 @@
 2. **全量 29 題檢查點 EXP-054（12/03 23:16 發射、12/05 06:45 完成）**：`346b9d4`；可比較的 23 題平均 **0.0674 vs EXP-039 0.0619**；29 題平均 0.0535，差距全來自 6 題環境失敗（engineers 卡死中止、foundation judge 解析失敗、4 題 OpenProject 映像建置失敗）（日誌（八十八））。**補跑 EXP-055**：OpenProject 4 題仍建置失敗——Docker bridge 網路連 github.com 被 reset（host 網路與 gitlab 正常），本機網路問題、修法待定；foundation 補跑 0.0188（EXP-039 0.056）、engineers 補跑（EXP-057）0.0652（同 EXP-039）；併入後 25 題（扣 OpenProject 4 題）**0.0654 vs 0.0618**。**OpenProject 4 題補跑 EXP-060**（`b2f75d1`）：建置失敗原因是 VPN，關掉後 4 題都正常交付；solar-supplemental 0.0390、solar-witness 0.1493，permission-to-operate 與 pre-application 因本機 judge 視窗不夠（210K > 131K token）無分，非 harness 問題。29 題合併 **0.0629**（EXP-039 0.0673）；扣 judge 溢出兩題的 27 題 **0.0675 vs 0.0684**（日誌（九十））。
 3. **12/07–12/13 緩衝週**：P5-03 scorecard 與 P5-05 三個通用修復已完成（日誌（九十一）～（九十五））；P5-04 回歸題組已建（核心 7 題基準 0.1116，日誌（九十六））；P5-02 離線重評可重現（EXP-069，日誌（九十七））；P5-06 第二次全量 EXP-070 提前完成：可比 24 題 0.0654 vs 0.0613、輸入 token +48%，Nextcloud／OpenProject 5 題因外部環境（映像缺 pg13、Collabora 金鑰網址 HTTP 500）沒量到（日誌（九十八））；之後每次改 harness 先跑核心 7 題。
 4. **12/14–12/20**：P5 已提前完成；待辦——環境題 5 題已補跑（經同意改本機 Collabora 金鑰網址，EXP-078：3 題有分、2 題本機 judge 溢出，日誌（一百零一）、（一百零二））、P6 的 token／時間效率；EXP-070 看到的兩個通用缺口已修（gate 腳本 FAIL 後當掉→請修且不拿截斷的計數排名；只對題目提到的 `.py` 做語法檢查；EXP-072／073，日誌（九十九）），les-mesh 的錯是 planner 取錯來源、不是 gate 不查數值，暫不處理；P6-04 修正輪時間上限已實作（`FIX_ROUND_SHARE`＋提示倒數 `shown`，EXP-074～076，日誌（一百））：分數驗證過（核心 7 題 0.0957，掉分的 fire-test／seismic 在 EXP-076 回復），上限在 EXP-079 data-center 首次觸發（fix 1，2699 s），兩題分數同 EXP-070；累計 14 題次 1 次，省時效果無法單獨歸因（日誌（一百零三））；同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
+5. **12/15–12/17 Writeup 跨模型與預算掃描**：EXP-080（gpt-oss-20b 跑 29 題）已完成。29 題平均 0.0513，Gemma 0.0672；兩邊都有分的 25 題約為 Gemma 的 86%。solar 兩題映像建置超時，待重跑。另發現「空白範本也 PASS」的缺口（日誌（一百零四））。EXP-081 預算掃描（`4a5b946`，核心 7 題 × 4 種預算）12-17 開跑。
 
 排程依據：日誌（七十）。
 
@@ -41,7 +42,7 @@
 - serve 斷線後評測端空等到時限（EXP-054 engineers）：relay 是連線發起端，兩端 websocket 都 `ping_interval=None`，TCP 半斷時 relay 收不到關閉、只能等到 21600 s；harness 端無法重連或通知 → **記為已知風險、不改程式**（日誌（八十八）④）。觸發點是同時段本機模型呼叫停住＋連線中斷，疑似 WSL 網路短暫中斷。
 - 最終 artifacts 的本機→目標模型轉換點（日誌（二十八）⑧、R-014）：待決策。
 - quick 線暫停中（ADR-010）；DEF-002 的 live 重測排在 quick 復活時。
-- Kaggle 身分驗證（P0-01、R-001）：提交前完成。
+- Kaggle 身分驗證（P0-01、R-001）：2026-12-17 完成（手機已驗證；比賽已加入，Writeup 草稿已建立，**不要提前提交**，每隊只能交一次）。
 
 ### 環境
 
@@ -60,7 +61,7 @@
 
 | 階段 | 日期 | 狀態 | 完成 | 驗證摘要 |
 |---|---|---:|---:|---|
-| P0 環境與規格 | 11/16–11/19 | **DONE** | 7/8 | 僅 P0-01（Kaggle 身分驗證）未完成，由 R-001 追蹤，不阻擋開發 |
+| P0 環境與規格 | 11/16–11/19 | **DONE** | 8/8 | P0-01 Kaggle 身分驗證 2026-12-17 完成 |
 | P1 最小合法 Harness | 11/20 | **DONE** | 7/7 | contract 注入 10/10（429/500/timeout/tool error/斷線有界；cancel≤8 s）；`kit check` 7 階段全 PASS（EXP-014，映像 `9b27c95b`） |
 | P2 Baseline Agent Loop | 11/21 完成（提前 3 天） | **DONE** | 6/6 | P2-05 4/4：0.3673／0.2573（structural heavy）、0.1304（electrical）、0.8378（water），全部交付成功；P2-06＝`docs/P2_SCORECARD.md`（taxonomy 六族＋結論＋P3 輸入） |
 | P3 工程驗證核心 | 11/30–12/06（實際 11/21–11/27） | **DONE**（11/27，`0ff74e1`；P3-03/04 DEFERRED） | 3/5 | P3-01/02/05 完成：ledger `6741308` 兩題 A/B 皆正向（0.130→0.348、0.838→0.919）；另完成 gate v1、修正 A／B／C、範本比對、DXF／zip 檢查、大小寫與 bytes 收尾（日誌（六十二）～（七十一）、EXP-040..044）；P3-03/04 等 P4 後依全量資料再評估 |
@@ -79,7 +80,7 @@
 ### P0 — 環境與規格
 
 - [x] `P0-00` 下載 Google 官方 repo，建立獨立 harness 並匯入 `plan-verify` starter。
-- [ ] `P0-01` Kaggle 已加入且 Rules 已接受，提交身分驗證待完成。
+- [x] `P0-01` Kaggle 已加入且 Rules 已接受；手機驗證完成、Writeup 草稿已建立（2026-12-17）。
 - [x] `P0-02` Hugging Face 已授權，29 題已下載並驗證。
 - [x] `P0-03` WSL2 Linux filesystem 建立官方 repo 與獨立 harness repo。
 - [x] `P0-04` Docker、uv、Harbor、gcloud 安裝驗證。
@@ -268,7 +269,7 @@ Failure taxonomy：`BOOT / PROTOCOL / MODEL / TOOL / MCP / FILE / FORMAT / CALCU
 
 | ID | Risk/blocker | Impact | Owner | Next action | Status |
 |---|---|---|---|---|---|
-| R-001 | Kaggle 要求身分驗證 | 影響正式提交 | Solo | 提交前完成 Kaggle 身分驗證 | OPEN |
+| R-001 | Kaggle 要求身分驗證 | 影響正式提交 | Solo | 提交前完成 Kaggle 身分驗證 | CLOSED（2026-12-17 手機已驗證） |
 | R-002 | 工作區位於 Windows `D:` | 官方建議 WSL2 Linux filesystem | Solo | 已改在 WSL `~/projects/` 開發，Windows 端只放規劃文件 | CLOSED |
 | R-003 | 本機模型費用/配額未知 | 無法估算完整 dev run 成本 | Solo | 單題 baseline 記錄 tok/s 與 wall time | CLOSED（EXP-005：out 326,888 tok／14,310 s＝22.8 tok/s wall；in 34.6M、cache 命中 98.4%；換算 DeepSeek flash 單題 $0.19–0.38、29 題 $5–25） |
 | R-004 | Rules 頁需登入確認 | 資格/提交細節可能遺漏 | Solo | 官方 `docs/rules.md` 全文已讀＋ple-bench.com 賽期/3-run 已記錄（日誌（二十六））；**2026-11-22 Kaggle Overview 全文已讀（含提交管道、Timeline、評分兩階段、贊助模型，日誌（二十八））**；剩 Kaggle Rules tab 法務條款未逐條讀 | PARTIAL |

@@ -263,6 +263,24 @@ Spearman（分數對輸入 token）＝ −0.36，（分數對秒數）＝ −0.3
 
 ---
 
+## 4. Cross-Model Generalizability（EXP-080，資料：`crossmodel_gptoss20b.csv`）
+
+- **設定**：harness 程式和 Gemma 全量那次相同（`7181cab`），只把 `model_api` 換成本機 gpt-oss-20b（MXFP4，llama.cpp，整個放在 2×RTX 3060 上，effort high）。judge 一樣是本機 Gemma 4 26B。
+- **分數**：
+  - 29 題（未評分記 0）：gpt-oss-20b **0.0513**，Gemma **0.0672**。
+  - 兩邊都有分的 25 題：0.0577 vs 0.0669（約 86%），勝 5／負 14／平 6。
+  - 有分的題中，0 分有：gpt-oss-20b 12/26 題，Gemma 6/27 題。
+- **算力**：gpt-oss-20b 合計 21.9 h、輸入 161.0M、輸出 3.04M；Gemma 37.3 h、230.7M、6.23M。
+- **3 題沒有分數**，原因是環境，不是模型：
+  - backfeed：本機 judge 溢出，兩個模型相同。
+  - solar-supplemental、solar-witness：映像建置超時（PyPI 下載太慢），待重跑。
+  - 另外，permission-to-operate 的 gpt-oss-20b 有 0.045 分，但 Gemma 那次 judge 溢出、沒有分數，兩者不能直接比。
+- **可以寫進 Writeup 的觀察**：
+  - 換模型不需要改 harness 程式。模型呼叫、工具、壓縮、評分流程全程沒有錯誤。
+  - 弱模型主要的失敗方式是「提早收工、交空白範本」：多數題 20–60 分鐘就結束，它自己寫的 gate 檢查全部 PASS。這暴露出 harness 的固定檢查沒有抓「沒有資料列」的缺口（日誌（一百零四）⑤）。修正後可以重跑驗證。
+  - 兩個模型都 0 分的題（data-center、兩題 mep、heat-rejection、mv-conveyance、wind 等），問題在題目難度或格式障礙，和模型無關。
+  - 每題只跑一次，逐題雜訊約 ±0.02–0.04。所以結論只用平均和勝負數，不拿單題差異下結論。
+
 ## 附：我不確定、需要使用者或 reviewer 看的地方
 
 1. 日誌（九十八）③ 的「EXP-054 這 5 題合計 0.39」與重算 0.352 不符（見 2.1）。

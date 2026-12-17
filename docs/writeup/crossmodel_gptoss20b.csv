@@ -1,0 +1,30 @@
+task,score,measured,status,seconds,input_tokens,output_tokens,run
+cooling-water-flush-plan,0.0,True,ok,1285,1789186,61398,runs/plan-verify-20261215-195503
+backfeed-energization-reply,0.0,False,grader failed: GRADER FAILED: judge failed: {"error":{"messa,5628,13061640,193616,runs/plan-verify-20261215-202148
+data-center-site-model,0.0,True,ok,10292,16390402,303850,runs/plan-verify-20261215-231237
+data-hall-device-takeoff,0.0,True,ok,393,432355,23563,runs/plan-verify-20261216-020503
+data-hall-mep-routing,0.0,True,ok,1886,6135511,80163,runs/plan-verify-20261216-021334
+data-hall-mep-routing-offset,0.0,True,ok,2824,9880451,107005,runs/plan-verify-20261216-024605
+division-26-specifications,0.0,True,ok,1776,2999037,78244,runs/plan-verify-20261216-033354
+emergency-spillway-check,0.135135,True,ok,2338,3207826,114624,runs/plan-verify-20261216-040423
+engineers-estimate-check,0.043478,True,ok,2786,5486244,102024,runs/plan-verify-20261216-045727
+eor-review-corrections,0.0,True,ok,1713,3287803,73944,runs/plan-verify-20261216-061052
+fill-compaction-acceptance,0.12963,True,ok,4137,5870832,204385,runs/plan-verify-20261216-064615
+fire-solve-convergence,0.062016,True,ok,5602,13362931,167637,runs/plan-verify-20261216-081312
+fire-test-validation-memo,0.153846,True,ok,2743,7000845,124903,runs/plan-verify-20261216-100332
+footing-settlement-verification,0.16129,True,ok,2004,5215486,72786,runs/plan-verify-20261216-105429
+foundation-strategy,0.0,True,ok,3758,6098298,111018,runs/plan-verify-20261216-115606
+frame-extension-method,0.1492,True,ok,3191,3784050,122917,runs/plan-verify-20261216-130126
+heat-rejection-life-cycle-cost,0.0,True,ok,1526,1916526,75946,runs/plan-verify-20261216-135539
+landscape-sheet-revision,0.051948,True,ok,1348,3122893,58034,runs/plan-verify-20261216-142306
+les-mesh-resolution,0.012195,True,ok,3163,4431908,152517,runs/plan-verify-20261216-144901
+lv-cable-sizing,0.0,True,ok,4685,9324813,172348,runs/plan-verify-20261216-155626
+mv-conveyance-study,0.0,True,ok,1034,879558,54911,runs/plan-verify-20261216-171702
+permission-to-operate-memo,0.045455,True,ok,1659,1973180,73890,runs/plan-verify-20261216-173615
+pre-application-capacity-response,0.358974,True,ok; graded again from its deliverables,1501,3472375,64568,runs/plan-verify-20261216-184743
+roof-deck-design,0.014286,True,ok,1149,1334000,63376,runs/plan-verify-20261216-193340
+seismic-diaphragm-shear,0.105882,True,ok,3526,13563299,125750,runs/plan-verify-20261216-195450
+shoring-design-verification,0.065574,True,ok,3860,7138868,149582,runs/plan-verify-20261216-205430
+solar-supplemental-review,0.0,False,its image did not build within 3600 s; rerun to build it aga,None,0,0,runs/plan-verify-20261216-221705
+solar-witness-test-package,0.0,False,its image did not build within 3600 s; rerun to build it aga,None,0,0,runs/plan-verify-20261216-231709
+wind-diaphragm-shear,0.0,True,ok,2917,9848299,103579,runs/plan-verify-20261217-001712
