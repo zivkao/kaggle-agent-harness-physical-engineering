@@ -2,6 +2,12 @@
 
 專案背景見 [README.md](README.md)、[DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)、[progress.md](progress.md)。
 
+## 語言
+
+- 所有給使用者看的輸出一律用繁體中文：回覆、狀態回報、進度摘要、工作結束時的摘要框、提問與選項，以及子 agent 的回報。
+- 程式碼、指令、檔名、log 原文、英文專有名詞照原樣，不翻譯。
+- 程式內的註解、docstring、commit message 維持現有慣例（英文）。
+
 ## 角色
 
 | 角色 | 位置 | 模型 / 強度 | 職責 |

@@ -35,6 +35,12 @@ faults) plus the protocol contract:
   out_cap       known window, big output cap    -> reply <= window / 4
   gate_broke    check's own command missing     -> reviewer, no fix round
   gate_missing_file  deliverable path missing   -> still a gap, fix round
+  blank_zip     zip of header-only files        -> FAIL BLANK, fix round
+  legit_empty_register  one blank file of five  -> logged, not sent
+  blank_repeat  same FAIL BLANK every round     -> resent once, then dropped
+  blank_best    blank files, then script FAILs  -> not rolled back to round 1
+  blank_skip    blank check does not run        -> as clean
+  blank_rollback  last round blank again        -> rolled back to best round
 """
 
 import asyncio
@@ -167,6 +173,8 @@ class MockModel(BaseHTTPRequestHandler):
         MockModel.flags["saw_missing"] = True
       if "Lines marked FAIL FORMAT" in last:
         MockModel.flags["format_note"] = True
+      if "Lines marked FAIL BLANK" in last:
+        MockModel.flags["blank_note"] = True
       if "Rebuild each Office file" in last:
         MockModel.flags["office_hints"] = MockModel.flags.get(
             "office_hints", 0) + 1
@@ -408,6 +416,7 @@ class Evaluator:
     self.n_gate = 0  # mechanical-check runs (own counter, see below)
     self.n_tmpl = 0  # template comparisons (own counter)
     self.n_fmt = 0  # harness format checks (own counter)
+    self.n_blank = 0  # blank-deliverable checks (own counter)
     self.guards = []  # check-guard commands (save / restore), not counted
     self.best_guards = []  # best-version snapshot commands, not counted
     self.n_size = 0  # deliverable size listings (own counter)
@@ -518,6 +527,24 @@ class Evaluator:
               "type": "result",
               "id": message["id"],
               "exit_code": 0,
+              "output": out,
+              "truncated": False,
+              "timed_out": False,
+          }))
+          continue
+        if "ple_blank" in cmd:
+          # the blank-deliverable check runs outside the counters too;
+          # scripted per call from $blank_outs (default: nothing blank) and
+          # $blank_exits
+          outs = self.cfg.get("blank_outs") or ["#blank 0 checked 0"]
+          out = outs[min(self.n_blank, len(outs) - 1)]
+          exits = self.cfg.get("blank_exits") or [0]
+          code = exits[min(self.n_blank, len(exits) - 1)]
+          self.n_blank += 1
+          await ws.send(json.dumps({
+              "type": "result",
+              "id": message["id"],
+              "exit_code": code,
               "output": out,
               "truncated": False,
               "timed_out": False,
@@ -1185,7 +1212,237 @@ def best_unit():
       "best_unit: unknown sizes should fall back to the gap counts")
   assert worse(rec(0, 0, 0, {"/w/output/solution.py": 900}),
                rec(0, 0, 0, py)), "best_unit: shrunk file not worse"
+  # blank files: a round whose gate script lists 3 FAIL lines but whose files
+  # hold their data is no worse than one the script passes with 7 blank files
+  blanks = lambda r, n: dict(r, blank=n)  # noqa: E731
+  assert not worse(blanks(rec(0, 0, 3, py), 0), blanks(rec(0, 0, 0, py), 7)), (
+      "best_unit: fewer blank files should beat fewer script FAIL lines")
+  assert worse(blanks(rec(0, 0, 0, py), 7), blanks(rec(0, 0, 0, py), 0)), (
+      "best_unit: more blank files not worse")
+  assert worse(blanks(rec(0, 0, 0, py), 2), blanks(rec(0, 1, 0, py), 1)), (
+      "best_unit: more blank files not worse than more format gaps")
+  # a round whose blank check did not run (None) is not decided by it
+  assert not worse(blanks(rec(0, 0, 0, py), None),
+                   blanks(rec(0, 0, 0, py), 5)), (
+      "best_unit: an unchecked round beat nothing but was called worse")
+  assert worse(blanks(rec(0, 2, 0, py), None), blanks(rec(0, 1, 0, py), 5)), (
+      "best_unit: an unchecked round skipped the later comparisons")
+  assert not worse(blanks(rec(0, 0, 0, py), 9), blanks(rec(0, 0, 0, py), None))
   print("best_unit: ok")
+
+
+def blank_unit():
+  """Runs serve.py's BLANK_CHECK for real on scratch deliverables.
+
+  A zip of header-only CSV (with a BOM) and TSV files, JSON whose values are
+  all empty or 0, and short or placeholder-only reports are listed; files
+  with data, a short .txt, a template under `templates/`, `{"approved":
+  false}` and a 300-word report are not. Where openpyxl and python-docx
+  import, a workbook (a title row first) and a heading-only .docx are
+  checked too, and a sheet of formulas nothing has calculated is not blank.
+  """
+  import ast
+  import importlib.util
+  import shutil
+  import tempfile
+  import zipfile
+
+  here = os.path.dirname(os.path.abspath(__file__))
+  tree = ast.parse(open(os.path.join(here, "..", "serve.py")).read())
+  consts = {
+      n.targets[0].id: ast.literal_eval(n.value) for n in tree.body
+      if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in (
+          "BLANK_CHECK", "BLANK_WORDS", "BLANK_T0")
+  }
+  check = consts["BLANK_CHECK"]
+  assert f'"{consts["BLANK_T0"]}"' in check, (
+      "blank_unit: BLANK_T0 differs from the script's mark")
+  assert f"WORDS = {consts['BLANK_WORDS']}\n" in check, (
+      "blank_unit: BLANK_WORDS differs from the script's WORDS")
+  has_xl = importlib.util.find_spec("openpyxl") is not None
+  has_docx = importlib.util.find_spec("docx") is not None
+  tmp = tempfile.mkdtemp()
+  try:
+    mark = os.path.join(tmp, "t0")  # stands in for /tmp/ple_t0, absent for now
+    check = check.replace(f'"{consts["BLANK_T0"]}"', json.dumps(mark))
+    task = os.path.join(tmp, "task")
+    out = os.path.join(task, "output")
+    os.makedirs(os.path.join(out, "templates"))
+    os.makedirs(os.path.join(task, "stray"))
+    words = lambda n: " ".join(f"w{i}" for i in range(n))  # noqa: E731
+    with zipfile.ZipFile(os.path.join(out, "submission.zip"), "w") as z:
+      z.writestr("flush_plan.csv", "\ufeffid,name,qty\n")
+      z.writestr("pipes.tsv", "id\tdn\n\n")
+      z.writestr("record.json", json.dumps(
+          {"a": None, "b": "", "c": [0, {}], "d": {"e": "<value>"}}))
+      z.writestr("notes.md", "# T\n\n[Details here]\n")
+      z.writestr("short.md", "# Report\n\n" + words(23) + "\n")
+      # a long title over a five-word body: headings are not counted
+      z.writestr("titled.md", "# " + words(45) + "\n\n" + words(5) + "\n")
+      z.writestr("data.csv", "id,name\n1,a\n")
+      z.writestr("plain.txt", words(20))
+      z.writestr("flag.json", '{"approved": false}')
+      z.writestr("long.md", "# Report\n\n" + words(300) + "\n")
+    w = lambda rel, data: open(  # noqa: E731
+        os.path.join(task, rel), "w", encoding="utf-8").write(data)
+    w("output/templates/blank_form.csv", "a,b\n")
+    w("stray/lonely.csv", "a,b\n")  # outside an output folder
+    want = {"flush_plan.csv": "table", "pipes.tsv": "table",
+            "record.json": "json", "notes.md": "text", "short.md": "text",
+            "titled.md": "text"}
+    if has_xl:
+      import openpyxl
+      wb = openpyxl.Workbook()  # a title row, the header, no data
+      wb.active.title = "Register"
+      wb.active.append(["Fixture register"])
+      wb.active.append(["id", "load", "capacity"])
+      wb.create_sheet("Loads").append(["case", "value"])
+      wb.create_sheet("Instructions").append(["fill in", "each row"])
+      wb.save(os.path.join(out, "empty_book.xlsx"))
+      wb = openpyxl.Workbook()  # formulas nothing has calculated
+      wb.active.append(["id", "total"])
+      wb.active.append(["=ROW()", "=SUM(B3:B9)"])  # no cached values
+      wb.save(os.path.join(out, "formulas.xlsx"))
+      wb = openpyxl.Workbook()
+      wb.active.append(["id", "total"])
+      wb.save(os.path.join(out, "one_sheet.xlsx"))
+      want["empty_book.xlsx"] = "book"
+      want["one_sheet.xlsx"] = "table"
+    if has_docx:
+      import docx
+      d = docx.Document()
+      d.add_heading("Memo", 0)
+      d.add_heading("Scope", 1)
+      d.add_paragraph("[to be written]")
+      d.save(os.path.join(out, "memo.docx"))
+      d = docx.Document()
+      d.add_heading("Memo", 0)
+      d.add_paragraph(words(60))
+      d.save(os.path.join(out, "full.docx"))
+      want["memo.docx"] = "text"
+    script = os.path.join(tmp, "check.py")
+    open(script, "w").write(check)
+
+    def run(*named):
+      lines = subprocess.run(
+          [sys.executable, script, task, *named], capture_output=True,
+          text=True, check=True).stdout.splitlines()
+      head = re.fullmatch(r"#blank (\d+) checked (\d+)", lines[0])
+      assert head, f"blank: first line {lines[0]!r}"
+      return int(head.group(1)), int(head.group(2)), [
+          ln.split("\t") for ln in lines[1:]]
+
+    n_blank, n_checked, rows = run()  # no named files: the output folder
+    got = {os.path.basename(r[0].split("!")[-1]): r[1] for r in rows}
+    assert got == want, f"blank: found {got}, want {want}: {rows}"
+    assert n_blank == len(want) and n_checked > n_blank, (n_blank, n_checked)
+    assert all("submission.zip!" in r[0] for r in rows if r[0].endswith((
+        ".csv", ".tsv", ".md", ".json"))), rows
+    body = "\n".join("\t".join(r[1:]) for r in rows)  # kind and why
+    for text in ("id,", "name", "load", "capacity", "Memo", "23", "dn"):
+      assert text not in body.replace("under 40 words", ""), (
+          f"blank: a line holds file content {text!r}:\n{body}")
+    names = "\n".join(r[0] for r in rows)
+    for good in ("data.csv", "plain.txt", "flag.json", "long.md",
+                 "blank_form.csv", "lonely.csv", "formulas.xlsx", "full.docx"):
+      assert good not in names, f"blank: {good} flagged:\n{names}"
+    # named files: only they and the files of a named zip are looked at
+    n_blank, n_checked, rows = run(os.path.join(out, "submission.zip"),
+                                   os.path.join(task, "stray", "lonely.csv"))
+    assert n_checked == 10 and n_blank == 7, (n_blank, n_checked, rows)
+    assert not any("empty_book" in r[0] for r in rows), rows
+    # a damaged zip member does not stop the rest (zlib.error on a bad
+    # deflate stream), and the header-only file beside it is still listed
+    bad = os.path.join(out, "damaged.zip")
+    with zipfile.ZipFile(bad, "w", zipfile.ZIP_DEFLATED) as z:
+      z.writestr("a_broken.csv", "id,name\n" + "1,x\n" * 400)
+      z.writestr("b_header.csv", "id,name\n")
+    raw = bytearray(open(bad, "rb").read())
+    at = raw.index(b"a_broken.csv") + len("a_broken.csv") + 4
+    raw[at:at + 8] = b"\xff" * 8  # inside the first member's data
+    open(bad, "wb").write(bytes(raw))
+    n_blank, n_checked, rows = run(bad)
+    assert [r[0].split("!")[-1] for r in rows] == ["b_header.csv"], rows
+    # the start mark: a header-only input that was there before it is left
+    # alone, one written after it is listed (ctime cannot be set back, so
+    # the old file is made and the mark follows after a 2.5 s wait; the
+    # script's own margin is 1 s)
+    os.remove(bad)
+    inputs = os.path.join(task, "output2")
+    os.makedirs(inputs)
+    open(os.path.join(inputs, "old_input.csv"), "w").write("a,b\n")
+    time.sleep(2.5)
+    open(mark, "w").close()
+    time.sleep(0.2)
+    open(os.path.join(inputs, "new_out.csv"), "w").write("a,b\n")
+    _, _, rows = run(os.path.join(inputs, "old_input.csv"),
+                     os.path.join(inputs, "new_out.csv"))
+    assert [os.path.basename(r[0]) for r in rows] == ["new_out.csv"], rows
+    os.remove(mark)
+    print(f"[PASS] blank_unit: {len(want)} blank files found, files with data"
+          f" pass{'' if has_xl else ' (no openpyxl: .xlsx not checked)'}"
+          f"{'' if has_docx else ' (no python-docx: .docx not checked)'}")
+  finally:
+    shutil.rmtree(tmp)
+
+
+def blank_rules_unit():
+  """Runs serve.py's `blank_lines` on found blank files.
+
+  At least two blank files and half of the checked ones sends every one;
+  one blank register among many is not sent unless it is a text report or a
+  workbook; once armed, a later round sends the single file too; a check
+  that did not run (None) sends nothing; the lines hold no file content.
+  """
+  import ast
+  here = os.path.dirname(os.path.abspath(__file__))
+  tree = ast.parse(open(os.path.join(here, "..", "serve.py")).read())
+  keep = {"BLANK_MAX", "blank_lines"}
+  nodes = [
+      n for n in tree.body
+      if getattr(n, "name", "") in keep or isinstance(n, ast.Assign)
+      and getattr(n.targets[0], "id", "") in keep
+  ]
+  ns = {}
+  exec(compile(ast.Module(body=nodes, type_ignores=[]), "serve.py", "exec"),
+       ns)
+  lines = ns["blank_lines"]
+  why = {"table": "has its header row but no data rows",
+         "text": "holds only headings or placeholder text, under 40 words",
+         "book": "every sheet holds only its header row"}
+
+  def blanks(kind, n=1):
+    return [(f"/o/s.zip!f{i}", kind, why[kind]) for i in range(n)]
+
+  got, armed = lines(blanks("table", 7), 7, False)
+  assert len(got) == 7 and armed, f"blank_rules: 7 of 7 -> {got}"
+  got, armed = lines(blanks("table"), 5, False)
+  assert got == [] and not armed, f"blank_rules: 1 of 5 table -> {got}"
+  got, armed = lines(blanks("text"), 5, False)
+  assert len(got) == 1 and not armed, f"blank_rules: 1 of 5 text -> {got}"
+  got, armed = lines(blanks("book"), 3, False)
+  assert len(got) == 1, f"blank_rules: 1 of 3 book -> {got}"
+  got, armed = lines(blanks("table"), 5, True)
+  assert len(got) == 1 and armed, f"blank_rules: armed, 1 of 5 table -> {got}"
+  got, armed = lines(blanks("table", 2), 4, False)
+  assert len(got) == 2 and armed, f"blank_rules: 2 of 4 -> {got}"
+  got, armed = lines(blanks("table"), 2, False)
+  assert got == [] and not armed, f"blank_rules: 1 of 2 table -> {got}"
+  got, armed = lines(blanks("table", 2), 2, False)
+  assert len(got) == 2 and armed, f"blank_rules: 2 of 2 -> {got}"
+  got, armed = lines(blanks("table", 40), 100, False, total=70)
+  assert len(got) == 20 and armed, f"blank_rules: 70 of 100, 40 listed -> {got}"
+  got, armed = lines(None, 0, True)
+  assert got == [] and armed, f"blank_rules: check not run -> {got}"
+  got, armed = lines(None, 0, False)
+  assert got == [] and not armed, f"blank_rules: check not run -> {got}"
+  got, armed = lines([], 0, False)
+  assert got == [] and armed is False, f"blank_rules: nothing -> {got}"
+  got, _ = lines(blanks("table", 30), 30, False)
+  assert len(got) == ns["BLANK_MAX"], f"blank_rules: {len(got)} lines"
+  assert got[0] == f"FAIL BLANK: /o/s.zip!f0: {why['table']}", got[0]
+  assert not re.search(r"\d", got[0].split(": ", 2)[2]), got[0]
+  print("blank_rules_unit: ok")
 
 
 def hints_unit():
@@ -1251,10 +1508,12 @@ def hints_unit():
 
 async def main():
   best_unit()
+  blank_rules_unit()
   hints_unit()
   guard_unit()
   files_unit()
   templates_unit()
+  blank_unit()
   formats_unit()
 
   # clean: the scripted full loop completes with all phase markers
@@ -2075,6 +2334,94 @@ async def main():
     assert line in ev.stderr, f"call_stall: no {line!r} on stderr"
   check(ev, log_in=("model call: no reply in 2 s; sending it again",),
         max_secs=30, name="call_stall")
+
+  # blank_zip: the gate passes and the files exist, but every file in the
+  # delivered zip holds only its header row; the round fails on it, the fix
+  # round gets the note, the rerun finds data
+  zip7 = "\n".join(
+      f"/app/output/submission.zip!{n}.csv\ttable\thas its header row but no"
+      " data rows" for n in ("flush_plan", "a", "b", "c", "d", "e", "f"))
+  ev, _ = await run_case(
+      "blank_zip", {"MOCK_CASE": "clean"},
+      {"instruction": "Write /app/output/submission.zip with the registers.",
+       "blank_outs": ["#blank 7 checked 7\n" + zip7, "#blank 0 checked 7"]},
+  )
+  assert MockModel.flags.get("blank_note"), "blank_zip: no FAIL BLANK note"
+  check(ev, log_in=("blank check: 7 of 7 file(s) hold no data; 7 sent",
+                    "verdict: FAIL BLANK: /app/output/submission.zip"
+                    "!flush_plan.csv: has its header row but no data rows",
+                    "phase: fix 1", "phase: gate 2", "verdict: PASS"),
+        log_not_in=("phase: fix 2",), name="blank_zip")
+
+  # legit_empty_register: one of five files holds only a header (a register
+  # with nothing to list); it is logged, not sent, and the round passes
+  ev, _ = await run_case(
+      "legit_empty_register", {"MOCK_CASE": "clean"},
+      {"blank_outs": ["#blank 1 checked 5\n/app/output/r.csv\ttable\thas its"
+                      " header row but no data rows"]},
+  )
+  check(ev, log_in=("blank check: 1 of 5 file(s) hold no data; 0 sent",
+                    "verdict: PASS"),
+        log_not_in=("phase: fix 1", "FAIL BLANK"), name="legit_empty_register")
+  assert not MockModel.flags.get("blank_note"), "legit_empty_register: note"
+
+  # blank_repeat: the same seven lines every round are sent once more with a
+  # note, then dropped like any unchanged line
+  ev, _ = await run_case(
+      "blank_repeat", {"MOCK_CASE": "clean"},
+      {"instruction": "Write /app/output/submission.zip with the registers.",
+       "blank_outs": ["#blank 7 checked 7\n" + zip7]},
+  )
+  check(ev, log_in=("phase: fix 1", "phase: fix 2",
+                    "7 line(s) unchanged since the last fix round, sent once"
+                    " more with a note",
+                    "7 line(s) unchanged since the last fix round, not sent"
+                    " again; 0 left"),
+        log_not_in=("phase: fix 4",), name="blank_repeat")
+
+  # blank_best: round 1's script passes over seven blank files; later rounds
+  # have data but the script lists 3 FAIL lines each. The blank files are
+  # the worse state, so the best round moves on and no rollback to round 1
+  outs = ["PASS scripted-ok"] + [
+      f"FAIL a{i}\nFAIL b{i}\nFAIL c{i}" for i in range(2, 9)]
+  ev, _ = await run_case(
+      "blank_best", {"MOCK_CASE": "clean"},
+      {"instruction": "Write /app/output/submission.zip with the registers.",
+       "gate_outs": outs,
+       "blank_outs": ["#blank 7 checked 7\n" + zip7, "#blank 0 checked 7"]},
+  )
+  check(ev, log_in=("phase: fix 5", "final check: 0 missing",
+                    "; empty deliverables: now 0, best 0"),
+        log_not_in=("rolled back to round 1", "best round 1:"),
+        name="blank_best")
+
+  # blank_skip: the check prints nothing, or exits with an error; it is
+  # logged and the run goes on as if nothing were blank
+  for tag, cfg in (("none", {"blank_outs": [""]}),
+                   ("error", {"blank_outs": ["Traceback (most recent call"
+                                             " last):\n  SyntaxError: x"],
+                              "blank_exits": [1]})):
+    ev, _ = await run_case("blank_skip", {"MOCK_CASE": "clean"}, cfg)
+    check(ev, log_in=("blank check: did not run", "verdict: PASS"),
+          log_not_in=("phase: fix 1", "FAIL BLANK", "hold no data"),
+          name=f"blank_skip {tag}")
+
+  # blank_rollback: round 1 has seven blank files, rounds 2-5 have data, and
+  # the last fix round (never checked by a gate) blanks them again; the final
+  # check rolls back to round 5, the best, not leaving the blank files
+  outs = [f"FAIL g{i}: out.txt needs a newline" for i in range(1, 7)]
+  ev, _ = await run_case(
+      "blank_rollback", {"MOCK_CASE": "clean"},
+      {"instruction": "Write /app/output/submission.zip with the registers.",
+       "gate_outs": outs,
+       "blank_outs": ["#blank 7 checked 7\n" + zip7] + [
+           "#blank 0 checked 7"] * 4 + ["#blank 7 checked 7\n" + zip7],
+       "best_out": "undid writes under /app since the snapshot: removed 1"
+                   " new file(s)"},
+  )
+  check(ev, log_in=("phase: fix 5", "; empty deliverables: now 7, best 0",
+                    "rolled back to round 5"),
+        name="blank_rollback")
 
   # redaction: a key echoed in an error body must never reach a log frame
   ev, _ = await run_case(

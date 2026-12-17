@@ -33,6 +33,10 @@
    with no usable check, the verifier instead inspects the deliverables
    by hand and replies `PASS` or lists specific gaps.
 
+A deliverable that holds only its structure (a header row with no data rows,
+JSON keys with empty values, headings with no text) is reported by the
+harness's own `BLANK_CHECK` as `FAIL BLANK`, whatever the gate script says.
+
 The planner, gate and verifier receive only `bash` and `read_file` and are
 instructed not to modify any files.
 
@@ -506,6 +510,250 @@ for tp in tmpls:
 print("#templates %d matched %d" % (len(tmpls), matched))
 for line in lines[:30]:
     print(line.replace("\n", " "))
+'''
+# A deliverable can hold only its structure -- a CSV or sheet with the header
+# row and no data rows, a JSON with every key and every value empty, a report
+# of headings and a placeholder sentence -- and still exist, open, match its
+# template and satisfy a gate script that checks only presence and headers.
+# BLANK_CHECK finds those among the named files (and the files of a named
+# zip), or, when the task names none, the files under an output folder. It
+# looks at the files only: it never reads the task, a grader or a template,
+# and skips a file last changed before the worker started (BLANK_T0).
+# It prints `#blank B checked N` first, then `<file>\t<kind>\t<why>` per blank
+# file (a zip member as `zip!member`); the why never names a header, a count
+# or a word, so a line stays the same until the file really changes.
+BLANK_PATH = "/tmp/ple_blank.py"
+# written before the worker starts; BLANK_CHECK ignores files older than it
+BLANK_T0 = "/tmp/ple_t0"
+# a report with fewer English words (or CJK characters) than this, headings
+# and placeholders aside, holds no result (BLANK_CHECK is a plain string, so
+# it holds the same number as its own `WORDS`)
+BLANK_WORDS = 40
+BLANK_CHECK = r'''
+import csv, io, json, os, re, sys, zipfile
+from itertools import islice
+root = sys.argv[1]
+SKIP = {"node_modules", "__pycache__", "site-packages", "mcp_servers", ".git"}
+OUT = {"output", "outputs", "submission", "deliverables"}
+KINDS = (".csv", ".tsv", ".xlsx", ".xlsm", ".json", ".md", ".markdown", ".docx")
+CAP = 50 << 20
+WORDS = 40
+WHY = {
+    "table": "has its header row but no data rows",
+    "book": "every sheet holds only its header row",
+    "json": "has its keys but every value is empty (null, \"\", 0, [] or {})",
+    "text": "holds only headings or placeholder text, under 40 words",
+}
+SIDE = re.compile(r"(?i)instruction|readme|read me|guide|how to")
+HEAD = re.compile(r"(?i)^(heading|title)")
+PLACE = re.compile(r"(?i)\s*(<[^>]*>|\[[^\]]*\]|tbd|todo|placeholder|\.\.\.)\s*")
+HOLD = re.compile(r"(?i)\[[^\]\n]*\](?!\()|\b(?:tbd|todo)\b")
+WORD = re.compile(r"[A-Za-z0-9]+|[\u3400-\u9fff]")
+def skipped(loc):
+    path = loc.split("!")[0]
+    try:
+        path = os.path.relpath(path, root)
+    except ValueError:
+        pass
+    return "template" in (path + loc.partition("!")[2]).lower()
+def paths():
+    named = [os.path.abspath(p) for p in sys.argv[2:]]
+    if named:
+        return named
+    found, seen = [], 0
+    for d, subs, names in os.walk(root):
+        subs[:] = sorted(s for s in subs if s not in SKIP and not s.startswith("."))
+        rel = os.path.relpath(d, root)
+        parts = [] if rel == "." else [x.lower() for x in rel.split(os.sep)]
+        if len(parts) >= 5:  # `find -maxdepth 6`, as deliverable_sizes
+            subs[:] = []
+        for nm in sorted(names):
+            seen += 1
+            if any(x in OUT for x in parts) and nm.lower().endswith(KINDS + (".zip",)):
+                found.append(os.path.join(d, nm))
+        if seen > 200000:
+            break
+    return found
+def started():
+    # the harness writes /tmp/ple_t0 before the worker's first call; a file
+    # last changed before then is an input the task named, not a deliverable
+    try:
+        return os.stat("/tmp/ple_t0").st_mtime
+    except OSError:
+        return None
+T0 = started()
+def old(path):
+    try:
+        st = os.stat(path)
+        return T0 is not None and max(st.st_mtime, st.st_ctime) < T0 - 1
+    except OSError:
+        return False
+def items():
+    done = set()
+    for p in paths():
+        try:
+            low = p.lower()
+            if not os.path.isfile(p) or old(p):
+                continue
+            if low.endswith(".zip"):
+                with zipfile.ZipFile(p) as z:
+                    for i in z.infolist():
+                        loc = p + "!" + i.filename
+                        try:
+                            if (i.is_dir() or not i.filename.lower().endswith(KINDS)
+                                    or i.file_size > CAP or loc in done):
+                                continue
+                            done.add(loc)
+                            data = z.read(i)
+                        except Exception:
+                            continue  # one damaged member does not stop the rest
+                        yield loc, data
+            elif (low.endswith(KINDS) and p not in done
+                  and os.path.getsize(p) <= CAP):
+                done.add(p)
+                with open(p, "rb") as f:
+                    data = f.read()
+                yield p, data
+        except Exception:
+            continue
+def words(text):
+    return len(WORD.findall(HOLD.sub(" ", text)))
+def table(data, ext):
+    text = data.decode("utf-8-sig", "replace")
+    reader = csv.reader(io.StringIO(text), delimiter="\t" if ext == ".tsv" else ",")
+    n = 0
+    for row in reader:
+        if any(c.strip() for c in row):
+            n += 1
+            if n > 1:
+                return "table", False
+    return ("table", True) if n == 1 else None
+def meaningful(v, depth=0):
+    if depth > 60:
+        return True
+    if isinstance(v, dict):
+        return any(meaningful(x, depth + 1) for x in v.values())
+    if isinstance(v, list):
+        return any(meaningful(x, depth + 1) for x in v)
+    if isinstance(v, bool):
+        return True
+    if isinstance(v, (int, float)):
+        return v != 0
+    if isinstance(v, str):
+        return bool(v.strip()) and not PLACE.fullmatch(v)
+    return False
+def sheet_state(rows):
+    # True: a header row and nothing after it; False: data (or no header row
+    # to tell); None: no cell at all
+    seen = head = False
+    for r in rows:
+        n = sum(1 for c in r if c is not None and str(c).strip())
+        if not n:
+            continue
+        seen = True
+        if not head:
+            head = n >= 2
+            continue
+        return False
+    return True if head else (False if seen else None)
+def sheets_xml(data):
+    z = zipfile.ZipFile(io.BytesIO(data))
+    book = z.read("xl/workbook.xml").decode("utf-8", "replace")
+    rels = z.read("xl/_rels/workbook.xml.rels").decode("utf-8", "replace")
+    target = {}
+    for m in re.finditer(r"<Relationship\b[^>]*>", rels):
+        i = re.search(r'\bId="([^"]*)"', m.group(0))
+        t = re.search(r'\bTarget="([^"]*)"', m.group(0))
+        if i and t:
+            target[i.group(1)] = t.group(1)
+    states = []
+    for m in re.finditer(r"<sheet\b[^>]*>", book):
+        name = re.search(r'\bname="([^"]*)"', m.group(0))
+        rid = re.search(r'\br:id="([^"]*)"', m.group(0))
+        t = target.get(rid.group(1)) if rid else None
+        if not name or not t or SIDE.search(name.group(1)):
+            continue
+        xml = z.read(t.lstrip("/") if t.startswith("/") else "xl/" + t)
+        rows = []
+        for r in re.findall(r"<row\b[^>]*?(?:/>|>(.*?)</row>)",
+                            xml.decode("utf-8", "replace"), re.S):
+            cells = re.findall(r"<c\b[^>]*?(?:/>|>(.*?)</c>)", r, re.S)
+            rows.append([c for c in cells if re.search(r"<(?:v|t|f)[\s>/]", c)])
+        states.append(sheet_state(rows))
+    return states
+def workbook(data):
+    try:
+        import openpyxl
+    except ImportError:
+        states = sheets_xml(data)
+    else:
+        # not data_only: a formula nothing has calculated yet is still content
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
+        try:
+            states = [sheet_state(islice(ws.iter_rows(values_only=True), 100000))
+                      for ws in wb.worksheets if not SIDE.search(ws.title)]
+        finally:
+            wb.close()
+    states = [s for s in states if s is not None]
+    if not states:
+        return None
+    return ("book" if len(states) >= 2 else "table"), all(states)
+def document(data):
+    texts = []
+    try:
+        import docx
+    except ImportError:
+        docx = None
+    if docx:
+        d = docx.Document(io.BytesIO(data))
+        paras = list(d.paragraphs)
+        for t in d.tables:
+            for row in t.rows:
+                for cell in row.cells:
+                    paras.extend(cell.paragraphs)
+        for p in paras:
+            try:
+                style = p.style.name or ""
+            except Exception:
+                style = ""
+            if not HEAD.match(style):
+                texts.append(p.text)
+    else:
+        xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml")
+        for p in re.findall(r"<w:p\b.*?</w:p>", xml.decode("utf-8", "replace"), re.S):
+            style = re.search(r'<w:pStyle\b[^>]*w:val="([^"]*)"', p)
+            if not (style and HEAD.match(style.group(1))):
+                texts.append(" ".join(re.findall(r"<w:t\b[^>]*>([^<]*)</w:t>", p)))
+    return "text", words("\n".join(texts)) < WORDS
+def judge(ext, data):
+    if ext in (".csv", ".tsv"):
+        return table(data, ext)
+    if ext in (".xlsx", ".xlsm"):
+        return workbook(data)
+    if ext == ".json":
+        return "json", not meaningful(json.loads(data.decode("utf-8-sig")))
+    if ext == ".docx":
+        return document(data)
+    lines = [ln for ln in data.decode("utf-8-sig", "replace").splitlines()
+             if not re.match(r"\s{0,3}#{1,6}(\s|$)", ln)
+             and not (re.fullmatch(r"[\s|:\-]+", ln) and "-" in ln)]
+    return "text", words("\n".join(lines)) < WORDS
+found, checked = [], 0
+for loc, data in items():
+    if skipped(loc):
+        continue
+    try:
+        res = judge(os.path.splitext(loc.lower())[1], data)
+    except Exception:
+        continue  # an unreadable file is FILES_CHECK's job
+    if res is None:
+        continue
+    checked += 1
+    if res[1]:
+        found.append((loc, res[0]))
+print("#blank %d checked %d" % (len(found), checked))
+for loc, kind in found[:40]:
+    print("%s\t%s\t%s" % (loc.replace("\t", " ").replace("\n", " "), kind, WHY[kind]))
 '''
 # Claude caches a prompt prefix only when marked with cache_control. Each call
 # marks the system prompt and the latest message (using 2 of Claude's 4 cache
@@ -1225,7 +1473,8 @@ GUARD_TOTAL_MB = 1000
 # round the workdir of the best round so far is kept at BEST_SNAP (same
 # guard script); when a fix round ran after the last check, the checks run
 # once more and a worse result is rolled back to that snapshot. Worse: more
-# missing deliverables, then (unless a deliverable is new since the best
+# missing deliverables, then more blank files (when both rounds' checks ran),
+# then (unless a deliverable is new since the best
 # round, which is never worse) more format and template gaps, then more FAIL
 # lines from the same gate script; with all equal, a deliverable gone or
 # under SHRUNK_TO of its size then (files under SHRUNK_MIN bytes aside).
@@ -1258,17 +1507,62 @@ def fail_count(verdict):
   return sum(1 for line in text.splitlines() if line.strip())
 
 
+# most `FAIL BLANK` lines sent in one round
+BLANK_MAX = 20
+
+
+def blank_lines(found, checked, armed, total=None):
+  """Turns the blank files `blank_gaps` found into `FAIL BLANK` lines.
+
+  One blank file among many checked (a register with nothing to list) is
+  normal; most of them blank is not. So the lines go out when at least two
+  files are blank and they are at least half of the checked files, or for
+  any one text report or workbook whose every sheet is blank. Once a run has
+  sent them (`armed`), every later round sends each file that is still
+  blank.
+
+  Args:
+    found: `(file, kind, why)` per blank file; None when the check did not
+      run, which sends nothing and leaves `armed` as it was.
+    checked: How many files `blank_gaps` looked at.
+    armed: True when an earlier round sent them.
+    total: How many files are blank (the check lists at most 40 of them);
+      `len(found)` when not given.
+
+  Returns:
+    `(lines, armed)`: the lines, at most `BLANK_MAX`, and the new `armed`.
+  """
+  if found is None:
+    return [], armed
+  total = len(found) if total is None else total
+  armed = bool(armed or (total >= 2 and 2 * total >= checked))
+  lines = [
+      f"FAIL BLANK: {loc}: {why}" for loc, kind, why in found
+      if armed or kind in ("text", "book")
+  ]
+  return lines[:BLANK_MAX], armed
+
+
 def worse(now, best):
   """Says whether the deliverables now are worse than at the best round.
 
   Args:
-    now: `{"missing": n, "shape": n, "script": n or None, "sizes": {...}}`:
-      missing deliverables, format and template gaps, FAIL lines from the
-      gate script (None when no script judged), and `deliverable_sizes`.
+    now: `{"missing": n, "shape": n, "script": n or None, "sizes": {...},
+      "blank": n or None}`: missing deliverables, format and template gaps,
+      FAIL lines from the gate script (None when no script judged),
+      `deliverable_sizes`, and blank files (None when `blank_gaps` did not
+      run; a record without the key is the same).
     best: The same record for the best round so far.
   """
   if now["missing"] != best["missing"]:
     return now["missing"] > best["missing"]
+  # a file with its structure and no content is worse than one with content
+  # whatever else the round changed: a gate script's FAIL lines are no sign of
+  # better files while the other round delivered nothing at all (None: the
+  # check did not run that round, so it says nothing)
+  if None not in (now.get("blank"), best.get("blank")) and (
+      now["blank"] != best["blank"]):
+    return now["blank"] > best["blank"]
   # a deliverable the best round did not have: its format gaps were never
   # counted there, so fewer gaps then is no sign of better files (EXP-049
   # mep-routing: round 1's solution.py crashed before writing model.ifc, so
@@ -2157,6 +2451,19 @@ FORMAT_NOTE = (
     " inspect <file>`: fix the file (or the script that writes it), then run"
     " inspect on it again until those lines are gone."
 )
+BLANK_NOTE = (
+    "\n\nLines marked FAIL BLANK come from the harness's own check: those"
+    " deliverables hold only their structure -- a header row, keys with empty"
+    " values, headings or a placeholder sentence -- and none of the results"
+    " the task asks for. Do the task's work for each one now: read the task's"
+    " files, work out each item and value with code, and write them in as"
+    " rows, values or text. Keep the header, keys and headings as they are"
+    " and do not delete or rename the file: changing them does not close"
+    " these lines. Only if the task's files truly hold no entry for a file"
+    " (for example a register with nothing to list), leave it without rows"
+    " and state, in the report deliverable and in your summary, why it is"
+    " empty and which files you checked."
+)
 # EXP-050 mep-routing: five fix rounds got the same FAIL FORMAT (IfcPropertySet
 # with no GlobalId and one property where a list goes) because the worker
 # built property sets with `create_entity`; EXP-049 called API functions that
@@ -2388,6 +2695,46 @@ async def template_gaps(session, named):
       for line in out[1:] if "\t" in line
   ]
   return int(head.group(1)), int(head.group(2)), gaps
+
+
+async def blank_gaps(session, named):
+  """Finds deliverables that hold only their structure (`BLANK_CHECK`).
+
+  A check that cannot run is logged and reports nothing, so it never stops
+  the run.
+
+  Args:
+    session: Active `taskbridge.Session` connected to the task container.
+    named: Absolute paths from `named_files`; with none, the files under an
+      output folder are checked instead.
+
+  Returns:
+    `(checked, total, found)`: how many files were looked at, how many are
+    blank, and a `(file, kind, why)` per blank file listed (at most 40);
+    `(0, None, None)` when the check did not run.
+  """
+  try:
+    await session.write_file(BLANK_PATH, BLANK_CHECK)
+    result = await session.exec(
+        f"python3 {BLANK_PATH} {shlex.quote(session.workdir)} "
+        + " ".join(shlex.quote(p) for p in named)
+    )
+  except taskbridge.TaskError as exc:
+    await session.log(safe(f"blank check: did not run ({str(exc)[:200]})"))
+    return 0, None, None
+  out = (result["output"] or "").splitlines()
+  head = re.match(r"#blank (\d+) checked (\d+)", out[0]) if out else None
+  if not head:
+    await session.log(safe(
+        f"blank check: did not run ({' '.join(out[-2:])[:200]})"
+    ))
+    return 0, None, None
+  found = []
+  for line in out[1:]:
+    parts = line.split("\t")
+    if len(parts) == 3 and parts[0]:
+      found.append((parts[0], parts[1], parts[2]))
+  return int(head.group(2)), int(head.group(1)), found
 
 
 async def gate_run(session, script):
@@ -2815,6 +3162,13 @@ async def solve(session):
   src_check = ((SOURCE_CHECK.format(lines=conds) if conds else "")
                + (DIFF_CHECK.format(lines=diffs) if diffs else ""))
   await session.log("phase: work")
+  # the mark BLANK_CHECK tells inputs by: files changed before it are not
+  # deliverables
+  try:
+    await session.write_file(BLANK_T0, "")
+  except taskbridge.TaskError as exc:
+    await session.log(safe(
+        f"blank check: start mark not written ({str(exc)[:200]})"))
   formats = await install_formats(session)
   work = conversation(
       WORKER + (FORMATS_WORK if formats else ""), session,
@@ -2859,6 +3213,7 @@ async def solve(session):
   hint_sends = {}  # IFC_HINTS index -> times sent (see ifc_hints)
   best, best_round, best_summary = None, 0, ""  # see BEST_SNAP
   fixed_after = False  # a fix round ran after the last check
+  blank_on = False  # a round already sent FAIL BLANK lines (see blank_lines)
   for round_num in range(1, MAX_FIX_ROUNDS + 1):
     if not time_for(until(CHECK_SHARE / 2)):
       break
@@ -3001,10 +3356,20 @@ async def solve(session):
     form = await format_gaps(session, named, scripts) if formats else []
     if round_num == 1 and formats:
       await session.log(f"format check: {len(form)} gap(s)")
-    if missing or shape or form:
+    # and so does a deliverable that holds only its header row, empty keys or
+    # headings
+    n_blank, blank_total, blank_found = await blank_gaps(session, named)
+    blank, blank_on = blank_lines(
+        blank_found, n_blank, blank_on, blank_total)
+    if blank_found is not None and (round_num == 1 or blank_found):
+      await session.log(
+          f"blank check: {blank_total} of {n_blank} file(s) hold no data;"
+          f" {len(blank)} sent"
+      )
+    if missing or shape or form or blank:
       gaps = "\n".join(
           [f"FAIL DELIVERABLE: {p} {why}" for p, why in missing.items()]
-          + form + shape
+          + blank + form + shape
       )
       verdict = (
           gaps if verdict.strip("*_. \r\n\t").upper() in ("", "PASS")
@@ -3081,7 +3446,8 @@ async def solve(session):
     # keep this round's files if no earlier round was better (a tie keeps
     # the newer)
     now = {"missing": len(missing), "shape": len(shape) + len(form),
-           "script": script_n, "sizes": await deliverable_sizes(session, named)}
+           "script": script_n, "blank": blank_total,
+           "sizes": await deliverable_sizes(session, named)}
     if (best is None or not worse(now, best)) and await guard(
         session, "save", BEST_SNAP, "best version"):
       best, best_round, best_summary = now, round_num, summary
@@ -3089,6 +3455,8 @@ async def solve(session):
     note = UNCHANGED_NOTE.format(lines="\n".join(resent)) if resent else ""
     if OFFICE_BROKE.search(verdict):
       note += OFFICE_HINT
+    if "FAIL BLANK:" in verdict:
+      note += BLANK_NOTE
     if "FAIL FORMAT:" in verdict:
       note += FORMAT_NOTE + ifc_hints(verdict, hint_sends)
     work.append({
@@ -3148,6 +3516,7 @@ async def solve(session):
         "shape": len(shape) + len(
             await format_gaps(session, named, scripts) if formats else []),
         "script": script_n,
+        "blank": (await blank_gaps(session, named))[1],
         "sizes": await deliverable_sizes(session, named),
     }
     gone = shrunk(best, now)
@@ -3156,6 +3525,7 @@ async def solve(session):
         f" template gap(s), {now['script']} script FAIL line(s); best round"
         f" {best_round}: {best['missing']}, {best['shape']}, {best['script']}"
         + (f"; shrunk or gone: {', '.join(gone[:3])}" if gone else "")
+        + f"; empty deliverables: now {now['blank']}, best {best['blank']}"
     ))
     if worse(now, best):
       if await guard(session, "restore", BEST_SNAP, "best version"):
