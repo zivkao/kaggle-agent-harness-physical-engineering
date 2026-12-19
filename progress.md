@@ -5,13 +5,13 @@
 
 | 項目 | 現況 |
 |---|---|
-| 最後更新 | 2026-12-15 |
+| 最後更新 | 2026-12-19 |
 | 階段 | P4 已收尾（12/06，`b2f75d1`）；12/07–12/13 緩衝週先做 P5 的分析項，12/14 起 P5 正式回歸 |
 | 階段任務 | 34/57 勾選（P0 8/9、P1 7/7、P2 6/6、P3 3/5（03/04 延後）、P4 4/5（03 延後）、P5 6/6；明細 §3） |
-| 最近全量 | EXP-070（12/10，`8e6a702`）＋EXP-078 補 5 題環境題（12/15）：29 題 **0.0672** vs EXP-054＋補跑 0.0629；可比 24 題 0.0654 vs 0.0613；backfeed、permission-to-operate 因本機 judge 窗口不夠記 0（日誌（一百零二）） |
+| 最近全量 | **EXP-083 最終執行**（12/17–19，凍結版 `1995ac8`）：29 題 **0.0717** vs EXP-070＋078 0.0672；可比 24 題 0.0631 vs 0.0654；permission-to-operate 以 256K judge 重評補分；`artifacts/` 29/29 可用（日誌（一百零七）） |
 | 最近單題 | EXP-046（12/01）：seismic 0.0346、roof-deck 0.0082，皆該題最高；IFC 兩題仍 0 |
 | 模型 | Gemma 4 26B（跑題＋judge），llama-server 128K，`127.0.0.1:8090` |
-| 截止 | 2027-01-05 23:59 UTC（台灣 01/06 07:59），目標 01/03 凍結 |
+| 截止 | 2027-01-05 23:59 UTC（台灣 01/06 07:59），原目標 01/03 凍結；**2026-12-17 使用者同意提前凍結於 `1995ac8`** |
 
 ## 1. Current focus
 
@@ -32,6 +32,8 @@
 3. **12/07–12/13 緩衝週**：P5-03 scorecard 與 P5-05 三個通用修復已完成（日誌（九十一）～（九十五））；P5-04 回歸題組已建（核心 7 題基準 0.1116，日誌（九十六））；P5-02 離線重評可重現（EXP-069，日誌（九十七））；P5-06 第二次全量 EXP-070 提前完成：可比 24 題 0.0654 vs 0.0613、輸入 token +48%，Nextcloud／OpenProject 5 題因外部環境（映像缺 pg13、Collabora 金鑰網址 HTTP 500）沒量到（日誌（九十八））；之後每次改 harness 先跑核心 7 題。
 4. **12/14–12/20**：P5 已提前完成；待辦——環境題 5 題已補跑（經同意改本機 Collabora 金鑰網址，EXP-078：3 題有分、2 題本機 judge 溢出，日誌（一百零一）、（一百零二））、P6 的 token／時間效率；EXP-070 看到的兩個通用缺口已修（gate 腳本 FAIL 後當掉→請修且不拿截斷的計數排名；只對題目提到的 `.py` 做語法檢查；EXP-072／073，日誌（九十九）），les-mesh 的錯是 planner 取錯來源、不是 gate 不查數值，暫不處理；P6-04 修正輪時間上限已實作（`FIX_ROUND_SHARE`＋提示倒數 `shown`，EXP-074～076，日誌（一百））：分數驗證過（核心 7 題 0.0957，掉分的 fire-test／seismic 在 EXP-076 回復），上限在 EXP-079 data-center 首次觸發（fix 1，2699 s），兩題分數同 EXP-070；累計 14 題次 1 次，省時效果無法單獨歸因（日誌（一百零三））；同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 5. **12/15–12/17 Writeup 跨模型與預算掃描**：EXP-080（gpt-oss-20b 跑 29 題）已完成。29 題平均 0.0513，Gemma 0.0672；兩邊都有分的 25 題約為 Gemma 的 86%。solar 兩題映像建置超時，待重跑。另發現「空白範本也 PASS」的缺口（日誌（一百零四））。EXP-081 預算掃描（`4a5b946`，核心 7 題 × 4 種預算）12-17 完成：7 題平均 15 min 0.078、30 min 0.093、1 h 0.082、不設 0.057，30 分鐘後不再上升；token 隨預算約 4 倍成長（日誌（一百零五））。「空白交付物 FAIL」檢查已實作並通過 reviewer；EXP-082 實跑：gpt-oss takeoff 被抓到並送回修正（4 個空檔→0），Gemma 三題沒有誤判、分數在歷史範圍內（日誌（一百零六））。
+
+6. **12/17 起 凍結與最終執行**：harness 凍結於 `1995ac8`。release 複本在 WSL `~/projects/entry-final`（branch `release`），EXP-083 用它跑最終 29 題並匯出 `artifacts/`。**`serve.py`、`taskbridge.py`、`requirements.txt`、`submission.yaml` 不再改；要改就得重跑 29 題。** 提交用的 commit＝凍結版＋`artifacts/`，只在 release 上做；main 照常更新文件（kit 只把 README／LICENSE／CHANGELOG 當文件，改其他檔會有「harness changed」警告）。EXP-083 已完成（12-19 16:04）：29 題 0.0717，`artifacts/` 29/29 可用；下一步：release 提交 `artifacts/`（經使用者同意）→ P8-02 clean clone → P8-04 offline regrade → P8-06 `kit check` → P8-08 Writeup（日誌（一百零七））。
 
 排程依據：日誌（七十）。
 
@@ -69,7 +71,7 @@
 | P5 完整 Dev Set/回歸 | 12/14–12/20（分析項 12/06 起） | DONE | 6/6 | P5-01～06 完成（12/10）；環境題 5 題已補跑（EXP-078） |
 | P6 最佳化/模型選擇 | 12/21–12/27 | BACKLOG | 0/5 | — |
 | P7 壓力/可靠度/安全 | 12/28–12/31 | BACKLOG | 0/6 | — |
-| P8 凍結/驗收/提交 | 01/01–01/05（截止 01/05 23:59 UTC＝台灣 01/06 07:59） | BACKLOG | 0/8 | 提交＝Kaggle Writeup＋GitHub commit SHA（日誌（二十八）） |
+| P8 凍結/驗收/提交 | 01/01–01/05（截止 01/05 23:59 UTC＝台灣 01/06 07:59） | IN PROGRESS | 2/8 | 提交＝Kaggle Writeup＋GitHub commit SHA（日誌（二十八）） |
 
 狀態值：`BACKLOG / READY / IN_PROGRESS / VERIFYING / DONE / BLOCKED / DEFERRED / DROPPED`
 
@@ -196,11 +198,11 @@
 
 ### P8 — 凍結、最終驗收與提交
 
-- [ ] `P8-01` feature freeze 與 release branch。
+- [x] `P8-01` feature freeze 與 release branch（2026-12-17，`1995ac8`；`~/projects/entry-final` branch `release`）。
 - [ ] `P8-02` clean clone/build/start 驗證。
 - [ ] `P8-03` final fast/full regression。
-- [ ] `P8-04` final 29-task artifacts 與 offline regrade。
-- [ ] `P8-05` `kit artifacts` 通過。
+- [ ] `P8-04` final 29-task artifacts 與 offline regrade。（artifacts 已由 EXP-083 匯出到 `~/projects/entry-final/artifacts/`，未提交；offline regrade 待做）
+- [x] `P8-05` `kit artifacts` 通過（2026-12-19：29/29 可用、124 MiB；唯一警告是 permission-to-operate 的 `final_message.md` 為空，日誌（一百零七））。
 - [ ] `P8-06` `kit check` 顯示 `ready to submit`。
 - [ ] `P8-07` final commit/tag/checksum/release note。
 - [ ] `P8-08` Kaggle Writeup 提交成功並確認狀態（≤2,000 字、頂端 40 字元 SHA、Project Links 放 repo、封面圖＋架構圖／score-vs-cost 圖／29 題失敗分解圖、註明本機模型與 judge；repo 私有則裝 `ple-submission` App 並於賽末公開）。
