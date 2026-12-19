@@ -1,0 +1,18 @@
+MEMORANDUM
+
+TO: Garrett Nokes, Callaway Land Partners
+FROM: Sundial Engineering & Survey
+DATE: 10/31/2026
+SUBJECT: Ph 3 Landscape Resubmittal – L-4 Street Tree Revision
+
+Yes, we can commit to the 11/30/2026 resubmittal date.
+
+However, to meet this date, we must resolve a discrepancy in the DSR_Ph3_Resubmittal_Tracker.xlsx. The tracker currently lists an internal completion target of 11/22/2026, but the coordination requirements set by Max Braddock require clean revised sheets and the final matrix to be delivered to him by 11/13/2026 to ensure the full resubmittal package is returned to Yeoman by 11/30/2026.
+
+To maintain this schedule, the following actions must occur in this specific order:
+
+1. Update L-4 tree count: Revise the L-4 street tree count from 58 to 208 trees on the L-1 plant schedule and L-2 streetscape plans to comply with the Title 30 requirement (1 tree per 20 LF of the 4,160 LF frontage).
+2. Adjust irrigation demand worksheet: Update the annual irrigation demand calculations to reflect the additional 150 street trees.
+3. Update response matrix: Finalize the landscape response matrix, incorporating the L-4 revisions and the legal position regarding L-2/L-3 turf classification.
+
+Completion of these tasks by the 11/13/2026 deadline is critical to achieving the 11/30/2026 resubmittal.

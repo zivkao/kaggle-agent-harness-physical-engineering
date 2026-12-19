@@ -1,0 +1,6 @@
+Hi Bianca,
+
+We have reviewed the E119 companion simulation results against your revised burn data. The simulation predicts a single-point endurance of 131 min, which is within the 10% acceptance criterion for your revised value of 129 min and also within the combined validation uncertainty. While this provides technical support for the launch materials, please note that for formal validation purposes, we require a reissued test report from Red Butte or an authorized calibration certificate to officially adopt the revised 129 min figure.
+
+Best regards,
+Gordon
