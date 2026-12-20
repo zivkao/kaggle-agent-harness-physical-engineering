@@ -44,6 +44,7 @@
 - serve 斷線後評測端空等到時限（EXP-054 engineers）：relay 是連線發起端，兩端 websocket 都 `ping_interval=None`，TCP 半斷時 relay 收不到關閉、只能等到 21600 s；harness 端無法重連或通知 → **記為已知風險、不改程式**（日誌（八十八）④）。觸發點是同時段本機模型呼叫停住＋連線中斷，疑似 WSL 網路短暫中斷。
 - 最終 artifacts 的本機→目標模型轉換點（日誌（二十八）⑧、R-014）：待決策。
 - quick 線暫停中（ADR-010）；DEF-002 的 live 重測排在 quick 復活時。
+- **P7 已知洞：2026-12-20 使用者決定維持凍結、不修**（日誌（一百一十））。觸發機率極低（官方 LiteLLM proxy 會整形回應，整場期望 <1 題）；最小修補 (A) 回應形狀檢查＋接 `ValueError`、(B) tool call 正規化留作賽後改進。
 - Kaggle 身分驗證（P0-01、R-001）：2026-12-17 完成（手機已驗證；比賽已加入，Writeup 草稿已建立，**不要提前提交**，每隊只能交一次）。
 
 ### 環境
@@ -70,7 +71,7 @@
 | P4 多格式工具能力 | 12/07–12/13 → **提前 11/27–12/05** | **DONE**（12/06；P4-03 DEFERRED） | 4/5 | IFC／DXF／xlsx／docx 通用工具＋每輪格式檢查；全量檢查點 EXP-054＋補跑 29 題 0.0629（日誌（八十八）、（九十）） |
 | P5 完整 Dev Set/回歸 | 12/14–12/20（分析項 12/06 起） | DONE | 6/6 | P5-01～06 完成（12/10）；環境題 5 題已補跑（EXP-078） |
 | P6 最佳化/模型選擇 | 12/21–12/27 | BACKLOG | 0/5 | — |
-| P7 壓力/可靠度/安全 | 12/28–12/31 | BACKLOG | 1/6 | — |
+| P7 壓力/可靠度/安全 | 12/28–12/31 | IN PROGRESS | 3/6 | — |
 | P8 凍結/驗收/提交 | 01/01–01/05（截止 01/05 23:59 UTC＝台灣 01/06 07:59） | IN PROGRESS | 7/8 | 提交＝Kaggle Writeup＋GitHub commit SHA（日誌（二十八）） |
 
 狀態值：`BACKLOG / READY / IN_PROGRESS / VERIFYING / DONE / BLOCKED / DEFERRED / DROPPED`
@@ -189,10 +190,10 @@
 
 - [ ] `P7-01` resource-limit stress suite。
 - [ ] `P7-02` long-run/boot-stop soak suite。
-- [ ] `P7-03` model/tool/MCP fault injection。
-- [ ] `P7-04` path/command/prompt injection suite。
+- [x] `P7-03` model/tool/MCP fault injection（2026-12-20：`tests/p7_mock_test.py`，對凍結版 mock 跑：5xx／連線中斷／bridge 錯誤／MCP 故障全部恢復；已知洞：模型回 200 但內容壞掉、tool call 參數形狀錯會中止該題，修正輪內出現時跳過 final check；日誌（一百一十））。
+- [x] `P7-04` path/command/prompt injection suite（2026-12-20：惡意檔名與惡意 workdir 下 harness 自己的 shell 指令沒有執行任何注入；題目文字的 prompt injection 不會讓 harness 外洩金鑰或寫 `/tests`；已知洞：error frame／stderr 不遮罩金鑰（需 endpoint 回顯金鑰）；日誌（一百一十））。
 - [x] `P7-05` secret/artifact/repository scan（2026-12-20：release 與 main 全歷史、release 樹，只計次數：proxy／judge／LiteLLM 金鑰、HF／GitHub／AWS／Google token、個人 email 皆 0；唯一命中是 4 題 `wiki_dump.sql` 的 Wiki.js 容器 RSA 金鑰，照匯出保留；日誌（一百零九））。
-- [ ] `P7-06` blocker remediation 與全套重測。
+- [ ] `P7-06` blocker remediation 與全套重測（2026-12-20：P7-03／04 的已知洞經使用者決定維持凍結、不修；無需重測）。
 
 驗證證據：待補。
 
