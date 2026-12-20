@@ -1,0 +1,30 @@
+task,domain,grader,run,status,score,seconds,input_tokens,cache_tokens,output_tokens,zero_reason_category,zero_reason_evidence,score_prev_070_078
+backfeed-energization-reply,Electrical engineering,rubric,runs/plan-verify-20261218-011353,ok,0.114754,1546,923711,834291,106522,n/a (nonzero),,0.000000
+cooling-water-flush-plan,Mechanical engineering,checks,runs/plan-verify-20261217-235900,ok,0.000000,4433,7424348,7065417,272903,invalid (unexplained),"metrics.json: valid=0, exec_status=ok, hard_pass_rate=0; EXP-070 scored 0.047 on the same task",0.047222
+data-center-site-model,Civil engineering,checks,runs/plan-verify-20261218-022257,ok,0.000000,12596,28668243,26889573,585510,format,"metrics.json: verdict=EXTRACTION_FAILED, gate_errors=*:no_body for 7 IFC elements",0.000000
+data-hall-device-takeoff,Electrical engineering,checks,runs/plan-verify-20261218-055347,ok,0.000000,11910,10362999,9278092,555573,content,"metrics.json: valid=1, exec_status=OK, combined_score=0; EXP-071 scored 0.104",0.104348
+data-hall-mep-routing,Mechanical engineering,checks,runs/plan-verify-20261218-091320,ok,0.000000,8836,27123763,26373165,400815,format,"metrics.json: ERR_EXEC, solution.py line 24 SyntaxError (unterminated string literal)",0.000000
+data-hall-mep-routing-offset,Mechanical engineering,checks,runs/plan-verify-20261218-114145,ok,0.000000,8978,23503863,22359478,387680,content,"metrics.json: valid=1, clash_count=0, routed_length 0 mm, gate_2_connectivity failed (rows unserved)",0.000000
+division-26-specifications,Electrical engineering,checks,runs/plan-verify-20261218-141213,ok,0.068707,7307,29109562,28150049,280989,n/a (nonzero),,0.047831
+emergency-spillway-check,Civil engineering,rubric,runs/plan-verify-20261218-161506,ok,0.216216,808,1035038,942407,50921,n/a (nonzero),,0.216216
+engineers-estimate-check,Civil engineering,rubric,runs/plan-verify-20261218-164313,ok,0.043478,816,958853,854798,49139,n/a (nonzero),,0.065217
+eor-review-corrections,Structural engineering,checks-judge,runs/plan-verify-20261218-172310,ok,0.015294,5644,17182355,16374645,285361,n/a (nonzero),,0.043529
+fill-compaction-acceptance,Civil engineering,rubric,runs/plan-verify-20261218-190004,ok,0.092593,677,733249,655455,45923,n/a (nonzero),,0.092593
+fire-solve-convergence,Mechanical engineering,rubric,runs/plan-verify-20261218-192804,ok,0.054264,2744,2197242,2019933,170789,n/a (nonzero),,0.147287
+fire-test-validation-memo,Mechanical engineering,rubric,runs/plan-verify-20261218-202601,ok,0.096154,3727,5710267,5361242,230873,n/a (nonzero),,0.163462
+footing-settlement-verification,Civil engineering,rubric,runs/plan-verify-20261218-213245,ok,0.274194,1524,1820301,1698866,98272,n/a (nonzero),,0.193548
+foundation-strategy,Civil engineering,checks-judge,runs/plan-verify-20261218-222748,ok,0.131250,11104,17939499,16668944,560371,n/a (nonzero),,0.075000
+frame-extension-method,Civil engineering,checks,runs/plan-verify-20261219-013654,ok,0.178500,2177,4592678,4312123,120020,n/a (nonzero),,0.155700
+heat-rejection-life-cycle-cost,Mechanical engineering,checks,runs/plan-verify-20261219-021416,ok,0.000000,3583,11550762,10813671,164416,invalid (unexplained),"metrics.json: valid=0, exec_status=ok, hard_pass_rate=0, mean_O=0",0.000000
+landscape-sheet-revision,Civil engineering,rubric,runs/plan-verify-20261219-031552,ok,0.077922,580,1012826,925722,34275,n/a (nonzero),,0.077922
+les-mesh-resolution,Mechanical engineering,rubric,runs/plan-verify-20261219-032819,ok,0.000000,373,452414,408051,25057,content,grade.json: 0 of 82 weighted points; judge reasons cite wrong cell size,0.000000
+lv-cable-sizing,Electrical engineering,checks-judge,runs/plan-verify-20261219-034813,ok,0.010909,3725,5574206,5243280,216224,n/a (nonzero),,0.014026
+mv-conveyance-study,Electrical engineering,checks,runs/plan-verify-20261219-045217,ok,0.000000,10794,22150960,21174780,511763,format/content,"metrics.json: 5 items ""item missing or unparseable design"", register_rows_filed=4",0.000000
+permission-to-operate-memo,Electrical engineering,rubric,runs/plan-verify-20261219-075411,ok,0.045455,4860,2017825,1904490,330824,n/a (nonzero),,0.000000
+pre-application-capacity-response,Electrical engineering,rubric,runs/plan-verify-20261219-101449,ok,0.102564,2371,8079461,7811167,122333,n/a (nonzero),,0.102564
+roof-deck-design,Structural engineering,checks,runs/plan-verify-20261219-110200,ok,0.028571,3472,6717041,6343254,178529,n/a (nonzero),,0.014286
+seismic-diaphragm-shear,Structural engineering,checks,runs/plan-verify-20261219-120156,ok,0.094118,4441,13451893,12762179,211731,n/a (nonzero),,0.084034
+shoring-design-verification,Civil engineering,rubric,runs/plan-verify-20261219-131652,ok,0.131148,1047,1714754,1534570,60971,n/a (nonzero),,0.016393
+solar-supplemental-review,Electrical engineering,rubric,runs/plan-verify-20261219-143604,ok,0.064935,595,948367,886823,37366,n/a (nonzero),,0.038961
+solar-witness-test-package,Electrical engineering,rubric,runs/plan-verify-20261219-153411,ok,0.238806,1504,4770120,4597975,83720,n/a (nonzero),,0.238806
+wind-diaphragm-shear,Structural engineering,checks,runs/plan-verify-20261219-135148,ok,0.000000,2600,5412782,5171194,154211,engineering,"metrics.json: valid=1, feasible_all_scenarios=false, installed_cost=inf",0.011111

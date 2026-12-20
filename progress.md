@@ -33,7 +33,7 @@
 4. **12/14–12/20**：P5 已提前完成；待辦——環境題 5 題已補跑（經同意改本機 Collabora 金鑰網址，EXP-078：3 題有分、2 題本機 judge 溢出，日誌（一百零一）、（一百零二））、P6 的 token／時間效率；EXP-070 看到的兩個通用缺口已修（gate 腳本 FAIL 後當掉→請修且不拿截斷的計數排名；只對題目提到的 `.py` 做語法檢查；EXP-072／073，日誌（九十九）），les-mesh 的錯是 planner 取錯來源、不是 gate 不查數值，暫不處理；P6-04 修正輪時間上限已實作（`FIX_ROUND_SHARE`＋提示倒數 `shown`，EXP-074～076，日誌（一百））：分數驗證過（核心 7 題 0.0957，掉分的 fire-test／seismic 在 EXP-076 回復），上限在 EXP-079 data-center 首次觸發（fix 1，2699 s），兩題分數同 EXP-070；累計 14 題次 1 次，省時效果無法單獨歸因（日誌（一百零三））；同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 5. **12/15–12/17 Writeup 跨模型與預算掃描**：EXP-080（gpt-oss-20b 跑 29 題）已完成。29 題平均 0.0513，Gemma 0.0672；兩邊都有分的 25 題約為 Gemma 的 86%。solar 兩題映像建置超時，待重跑。另發現「空白範本也 PASS」的缺口（日誌（一百零四））。EXP-081 預算掃描（`4a5b946`，核心 7 題 × 4 種預算）12-17 完成：7 題平均 15 min 0.078、30 min 0.093、1 h 0.082、不設 0.057，30 分鐘後不再上升；token 隨預算約 4 倍成長（日誌（一百零五））。「空白交付物 FAIL」檢查已實作並通過 reviewer；EXP-082 實跑：gpt-oss takeoff 被抓到並送回修正（4 個空檔→0），Gemma 三題沒有誤判、分數在歷史範圍內（日誌（一百零六））。
 
-6. **12/17 起 凍結與最終執行**：harness 凍結於 `1995ac8`。release 複本在 WSL `~/projects/entry-final`（branch `release`），EXP-083 用它跑最終 29 題並匯出 `artifacts/`。**`serve.py`、`taskbridge.py`、`requirements.txt`、`submission.yaml` 不再改；要改就得重跑 29 題。** 提交用的 commit＝凍結版＋`artifacts/`，只在 release 上做；main 照常更新文件（kit 只把 README／LICENSE／CHANGELOG 當文件，改其他檔會有「harness changed」警告）。EXP-083 已完成（12-19 16:04）：29 題 0.0717，`artifacts/` 29/29 可用；artifacts 已提交於 release `d307628`；EXP-084 在乾淨 clone 上完成 P8-02／03／04／06（`kit check` ready to submit、離線重評 0.0733）。剩 P7-05 秘密掃描收尾、P8-07 tag／SHA、P8-08 Writeup（日誌（一百零七）、（一百零八））。
+6. **12/17 起 凍結與最終執行**：harness 凍結於 `1995ac8`。release 複本在 WSL `~/projects/entry-final`（branch `release`），EXP-083 用它跑最終 29 題並匯出 `artifacts/`。**`serve.py`、`taskbridge.py`、`requirements.txt`、`submission.yaml` 不再改；要改就得重跑 29 題。** 提交用的 commit＝凍結版＋`artifacts/`，只在 release 上做；main 照常更新文件（kit 只把 README／LICENSE／CHANGELOG 當文件，改其他檔會有「harness changed」警告）。EXP-083 已完成（12-19 16:04）：29 題 0.0717，`artifacts/` 29/29 可用；artifacts 已提交於 release `d307628`；EXP-084 在乾淨 clone 上完成 P8-02／03／04／06（`kit check` ready to submit、離線重評 0.0733）。P7-05 秘密掃描與 P8-07 tag／checksum／release note 完成（[docs/RELEASE.md](docs/RELEASE.md)）。P8-08 Writeup 英文草稿已完成（[docs/writeup/WRITEUP.md](docs/writeup/WRITEUP.md)，1,744 字；圖在 `docs/writeup/figures/`，已經 reviewer 審過並修正）。剩：使用者決定何時把 `release` 與 tag 推到 GitHub、把 repo 填進 Project Links 和本文 `<repo>`，再到 Kaggle 上傳圖、貼本文並 submit（只有使用者能按）（日誌（一百零七）～（一百零九））。
 
 排程依據：日誌（七十）。
 
@@ -70,8 +70,8 @@
 | P4 多格式工具能力 | 12/07–12/13 → **提前 11/27–12/05** | **DONE**（12/06；P4-03 DEFERRED） | 4/5 | IFC／DXF／xlsx／docx 通用工具＋每輪格式檢查；全量檢查點 EXP-054＋補跑 29 題 0.0629（日誌（八十八）、（九十）） |
 | P5 完整 Dev Set/回歸 | 12/14–12/20（分析項 12/06 起） | DONE | 6/6 | P5-01～06 完成（12/10）；環境題 5 題已補跑（EXP-078） |
 | P6 最佳化/模型選擇 | 12/21–12/27 | BACKLOG | 0/5 | — |
-| P7 壓力/可靠度/安全 | 12/28–12/31 | BACKLOG | 0/6 | — |
-| P8 凍結/驗收/提交 | 01/01–01/05（截止 01/05 23:59 UTC＝台灣 01/06 07:59） | IN PROGRESS | 6/8 | 提交＝Kaggle Writeup＋GitHub commit SHA（日誌（二十八）） |
+| P7 壓力/可靠度/安全 | 12/28–12/31 | BACKLOG | 1/6 | — |
+| P8 凍結/驗收/提交 | 01/01–01/05（截止 01/05 23:59 UTC＝台灣 01/06 07:59） | IN PROGRESS | 7/8 | 提交＝Kaggle Writeup＋GitHub commit SHA（日誌（二十八）） |
 
 狀態值：`BACKLOG / READY / IN_PROGRESS / VERIFYING / DONE / BLOCKED / DEFERRED / DROPPED`
 
@@ -191,7 +191,7 @@
 - [ ] `P7-02` long-run/boot-stop soak suite。
 - [ ] `P7-03` model/tool/MCP fault injection。
 - [ ] `P7-04` path/command/prompt injection suite。
-- [ ] `P7-05` secret/artifact/repository scan。
+- [x] `P7-05` secret/artifact/repository scan（2026-12-20：release 與 main 全歷史、release 樹，只計次數：proxy／judge／LiteLLM 金鑰、HF／GitHub／AWS／Google token、個人 email 皆 0；唯一命中是 4 題 `wiki_dump.sql` 的 Wiki.js 容器 RSA 金鑰，照匯出保留；日誌（一百零九））。
 - [ ] `P7-06` blocker remediation 與全套重測。
 
 驗證證據：待補。
@@ -204,7 +204,7 @@
 - [x] `P8-04` final 29-task artifacts 與 offline regrade（EXP-083 artifacts 已提交於 release `d307628`；EXP-084 `eval/run.py --artifacts` 29 題全部可評，0.0733 vs 跑題時 0.0717，25 題相同、4 題為本機 judge 雜訊；日誌（一百零八））。
 - [x] `P8-05` `kit artifacts` 通過（2026-12-19：29/29 可用、124 MiB；唯一警告是 permission-to-operate 的 `final_message.md` 為空，日誌（一百零七））。
 - [x] `P8-06` `kit check` 顯示 `ready to submit`（2026-12-19，乾淨 clone `d307628`）。
-- [ ] `P8-07` final commit/tag/checksum/release note。
+- [x] `P8-07` final commit/tag/checksum/release note（2026-12-20：本機 annotated tag `submission-exp083`→`d307628`；checksum 與說明見 [docs/RELEASE.md](docs/RELEASE.md)；尚未 push）。
 - [ ] `P8-08` Kaggle Writeup 提交成功並確認狀態（≤2,000 字、頂端 40 字元 SHA、Project Links 放 repo、封面圖＋架構圖／score-vs-cost 圖／29 題失敗分解圖、註明本機模型與 judge；repo 私有則裝 `ple-submission` App 並於賽末公開）。
 
 驗證證據：待補。
