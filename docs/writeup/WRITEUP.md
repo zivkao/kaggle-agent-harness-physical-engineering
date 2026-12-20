@@ -159,7 +159,7 @@ For score × cost, the cheap levers are the phase shares (`PLAN_SHARE`, `CHECK_S
 ## 7. Reproduce
 
 ```
-git clone <repo> entry && git -C entry checkout d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe
+git clone https://github.com/zivkao/kaggle-agent-harness-physical-engineering entry && git -C entry checkout d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe
 uv run python -m kit check ../entry --env-file ../local.env --rebuild
 uv run python eval/run.py --artifacts ../entry --env-file ../local.env
 ```

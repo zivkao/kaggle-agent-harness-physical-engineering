@@ -41,4 +41,4 @@
 
 - Scores are from a local Gemma 4 26B judge at temperature 1.0, so rubric tasks can move by one item between gradings.
 - `permission-to-operate-memo` was graded with a 256K-context local judge, because its judge prompt (213K tokens) overflows the 128K preset.
-- Nothing has been pushed. A push of `release` is required before the Writeup's Project Links can point at it.
+- Pushed 2026-12-20 to https://github.com/zivkao/kaggle-agent-harness-physical-engineering (public): branch `release` and tag `submission-exp083` both resolve to `d307628`.
