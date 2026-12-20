@@ -1,36 +1,72 @@
 # PLE Solo Harness
 
-Google Physical-Engineering's Last Exam（PLE）單人參賽專案。
+An agent harness for the Kaggle hackathon [Google - Agent Harness on Physical-Engineering's Last Exam](https://www.kaggle.com/competitions/physical-engineerings-last-exam). One open model (Gemma 4 26B) plays every role in a plan → work → check → fix loop. The checks that decide what gets fixed are run by the harness, not the model.
 
-本專案採用「先長根、再長樹幹、接著枝條、最後功能葉片」的方式開發：先建立能穩定執行與驗證的最小 harness，再逐步加入工程工作流、文件工具、品質閘門與效能最佳化。
+## Submission
 
-## 文件入口
+| Item | Value |
+|---|---|
+| Submitted commit | `d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe` |
+| Branch / tag | [`release`](https://github.com/zivkao/kaggle-agent-harness-physical-engineering/tree/release) / `submission-exp083` |
+| Declared model | `google-cloud/gemma-4-26b` (`submission.yaml`) |
+| Contents | harness frozen at `1995ac8`, plus `artifacts/` from the final 29-task dev run (EXP-083) |
 
-- [完整開發書](DEVELOPMENT_PLAN.md)：目標、架構、功能清單、短中長期里程碑、測試與最終驗收。
-- [進度追蹤](progress.md)：目前狀態、階段任務、驗證證據、決策、風險與下一步。
-- [環境建置](SETUP.md)：WSL2、Docker、資料權限、模型代理與官方檢查。
-- [Vibe Coding Prompt](VIBE_CODING_PROMPT.md)：貼給 Coding Agent 的完整啟動指令。
-- [官方 starter 說明](docs/STARTER_PLAN_VERIFY.md)：`plan-verify` 的原始設計與時間配置。
+`main` holds the same harness plus later documentation. Use the `release` branch or the tag to reproduce the submission. Checksums and verification are in [docs/RELEASE.md](docs/RELEASE.md).
 
-## 當前狀態
+## Results on the 29 public dev tasks
 
-目前為 `P0 — 規劃與環境準備`。Google 官方 repo 已下載，官方 `plan-verify` starter 已整理為本 harness 的初始程式；尚未跑通本機 `kit check`，基準分數尚未產生。
+- All 29 tasks delivered their outputs, and every run ended with a `done` frame.
+- Local dev mean **0.0717**, with 20 tasks above 0. An offline regrade of the committed `artifacts/` gave 0.0733.
+- Scores come from a local Gemma 4 26B judge at temperature 1.0, not the official grader. Treat any one task's score as ±0.1.
+- No paid APIs: all development ran on local open models (llama.cpp `llama-server` behind a LiteLLM proxy).
 
-## 核心原則
+The full write-up, with failure analysis, cross-model results (gpt-oss-20b) and a compute budget sweep, is [docs/writeup/WRITEUP.md](docs/writeup/WRITEUP.md).
 
-1. 先能提交，再提高分數。
-2. 任何功能都要有對應測試與失敗降級策略。
-3. 工程計算盡可能使用 deterministic tools 驗證，LLM 負責規劃、解讀與整合。
-4. 公開 dev set 用來找通用失敗模式，不針對題目硬編答案。
-5. 每次實驗都保留設定、成本、軌跡、產物與評分，確保可重現。
+## How it works
 
-## 建議工作位置
+![architecture](docs/writeup/figures/architecture.png)
 
-官方文件建議 Windows 使用 WSL2，並將 PLE 官方 repo 與本專案放在 WSL2 的 Linux 檔案系統（例如 `~/projects/`），避免 `/mnt/d` 的 symlink、CRLF 與效能問題。本目錄可保留規劃文件；實作開始前應確認是否搬移或另建 WSL2 工作副本。
+`serve.py` splits each task's time budget into phases:
 
-## 重要日期（Asia/Taipei）
+1. **Plan** (10% of time, read-only tools). The plan includes numbered source conditions and discrepancies, which every later check quotes.
+2. **Work.** Full tools, plus a helper that reads back xlsx/docx/pdf/IFC/DXF files and starts outputs from the task's own templates.
+3. **Files check** (no model). Missing, empty or unreadable deliverables get one push to fix.
+4. **Check-and-fix loop** (up to 5 rounds). The model writes a gate script once, and the harness reruns it every round. The harness adds its own checks: template gaps, IFC/DXF format, `.py` compile and blank files.
+5. **Best snapshot.** The version with the fewest gaps is kept; a fix that makes things worse is rolled back.
 
-- 規劃起點：2026-11-16
-- 目標提交凍結：2027-01-03 23:59
-- 官方截止：2027-01-06 07:59（對應 2027-01-05 23:59 UTC；提交前仍須再核對 Kaggle）
+Every model call has a timeout with resend, a forced wrap-up when time runs out, and a block on repeated identical writes. A check that cannot run is skipped rather than crashing the task.
 
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `serve.py` | The harness: phases, checks, fix rounds, snapshots |
+| `taskbridge.py` | Task bridge from the official `plan-verify` starter |
+| `submission.yaml`, `requirements.txt` | Build and serve config read by the competition kit |
+| `artifacts/` | Final dev-run outputs (on `release` only) |
+| `tests/` | Mock contract tests and the fault / injection suite (`p7_mock_test.py`) |
+| `docs/EXPERIMENTS.md` | Log of the 84 numbered experiments behind each design choice |
+| `docs/writeup/` | Write-up, figures and per-task CSVs |
+| `docs/RELEASE.md` | Release note, checksums and verification |
+
+## Reproduce
+
+Requires the official competition repo [google-research/ple](https://github.com/google-research/ple), Docker, `uv`, and a `local.env` placed outside both repositories (template: [local.env.example](local.env.example)). Run in WSL2 or Linux:
+
+```bash
+git clone https://github.com/zivkao/kaggle-agent-harness-physical-engineering entry
+git -C entry checkout d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe
+cd ple    # the official repo, next to entry/
+uv run python -m kit check ../entry --env-file ../local.env --rebuild
+uv run python eval/run.py --artifacts ../entry --env-file ../local.env
+```
+
+The first command builds and smoke-tests the harness. The second regrades the committed `artifacts/` without rerunning the tasks.
+
+## Development notes (中文)
+
+開發過程的文件以中文撰寫：[progress.md](progress.md)（進度與日誌）、[DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)（開發書）、[SETUP.md](SETUP.md)（環境建置）、[docs/ENVIRONMENT.md](docs/ENVIRONMENT.md)、[docs/INCIDENTS.md](docs/INCIDENTS.md)。
+
+## License
+
+Apache 2.0, see [LICENSE](LICENSE). `taskbridge.py` and the starter structure come from Google's official `plan-verify` starter.
