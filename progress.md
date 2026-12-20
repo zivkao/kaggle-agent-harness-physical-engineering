@@ -6,8 +6,8 @@
 | 項目 | 現況 |
 |---|---|
 | 最後更新 | 2026-12-20 |
-| 階段 | P4 已收尾（12/06，`b2f75d1`）；12/07–12/13 緩衝週先做 P5 的分析項，12/14 起 P5 正式回歸 |
-| 階段任務 | 34/57 勾選（P0 8/9、P1 7/7、P2 6/6、P3 3/5（03/04 延後）、P4 4/5（03 延後）、P5 6/6；明細 §3） |
+| 階段 | **已提交**：2026-12-20 Kaggle Writeup submit，entry commit `d307628`（P8 DONE）；harness 凍結，等 Stage 1 結果（01/19） |
+| 階段任務 | 46/57 勾選（P0 9/9、P1 7/7、P2 6/6、P3 3/5（03/04 延後）、P4 4/5（03 延後）、P5 6/6、P6 0/5、P7 3/6、P8 8/8；明細 §3） |
 | 最近全量 | **EXP-083 最終執行**（12/17–19，凍結版 `1995ac8`）：29 題 **0.0717** vs EXP-070＋078 0.0672；可比 24 題 0.0631 vs 0.0654；permission-to-operate 以 256K judge 重評補分；`artifacts/` 29/29 可用（日誌（一百零七）） |
 | 最近單題 | EXP-046（12/01）：seismic 0.0346、roof-deck 0.0082，皆該題最高；IFC 兩題仍 0 |
 | 模型 | Gemma 4 26B（跑題＋judge），llama-server 128K，`127.0.0.1:8090` |
@@ -33,7 +33,7 @@
 4. **12/14–12/20**：P5 已提前完成；待辦——環境題 5 題已補跑（經同意改本機 Collabora 金鑰網址，EXP-078：3 題有分、2 題本機 judge 溢出，日誌（一百零一）、（一百零二））、P6 的 token／時間效率；EXP-070 看到的兩個通用缺口已修（gate 腳本 FAIL 後當掉→請修且不拿截斷的計數排名；只對題目提到的 `.py` 做語法檢查；EXP-072／073，日誌（九十九）），les-mesh 的錯是 planner 取錯來源、不是 gate 不查數值，暫不處理；P6-04 修正輪時間上限已實作（`FIX_ROUND_SHARE`＋提示倒數 `shown`，EXP-074～076，日誌（一百））：分數驗證過（核心 7 題 0.0957，掉分的 fire-test／seismic 在 EXP-076 回復），上限在 EXP-079 data-center 首次觸發（fix 1，2699 s），兩題分數同 EXP-070；累計 14 題次 1 次，省時效果無法單獨歸因（日誌（一百零三））；同時整理 Writeup 三張圖的素材（架構圖、score-vs-cost、29 題失敗分解）。
 5. **12/15–12/17 Writeup 跨模型與預算掃描**：EXP-080（gpt-oss-20b 跑 29 題）已完成。29 題平均 0.0513，Gemma 0.0672；兩邊都有分的 25 題約為 Gemma 的 86%。solar 兩題映像建置超時，待重跑。另發現「空白範本也 PASS」的缺口（日誌（一百零四））。EXP-081 預算掃描（`4a5b946`，核心 7 題 × 4 種預算）12-17 完成：7 題平均 15 min 0.078、30 min 0.093、1 h 0.082、不設 0.057，30 分鐘後不再上升；token 隨預算約 4 倍成長（日誌（一百零五））。「空白交付物 FAIL」檢查已實作並通過 reviewer；EXP-082 實跑：gpt-oss takeoff 被抓到並送回修正（4 個空檔→0），Gemma 三題沒有誤判、分數在歷史範圍內（日誌（一百零六））。
 
-6. **12/17 起 凍結與最終執行**：harness 凍結於 `1995ac8`。release 複本在 WSL `~/projects/entry-final`（branch `release`），EXP-083 用它跑最終 29 題並匯出 `artifacts/`。**`serve.py`、`taskbridge.py`、`requirements.txt`、`submission.yaml` 不再改；要改就得重跑 29 題。** 提交用的 commit＝凍結版＋`artifacts/`，只在 release 上做；main 照常更新文件（kit 只把 README／LICENSE／CHANGELOG 當文件，改其他檔會有「harness changed」警告）。EXP-083 已完成（12-19 16:04）：29 題 0.0717，`artifacts/` 29/29 可用；artifacts 已提交於 release `d307628`；EXP-084 在乾淨 clone 上完成 P8-02／03／04／06（`kit check` ready to submit、離線重評 0.0733）。P7-05 秘密掃描與 P8-07 tag／checksum／release note 完成（[docs/RELEASE.md](docs/RELEASE.md)）。P8-08 Writeup 英文草稿已完成（[docs/writeup/WRITEUP.md](docs/writeup/WRITEUP.md)，1,744 字；圖在 `docs/writeup/figures/`，已經 reviewer 審過並修正）。2026-12-20 經使用者同意已推到公開 repo `zivkao/kaggle-agent-harness-physical-engineering`：`release` 與 tag `submission-exp083` 都指向 `d307628`，main 也已推上；Writeup 的 clone 網址已填。**剩：使用者在 Kaggle 上傳 `docs/writeup/figures/` 的圖（`cover.png` 當封面）、貼 `docs/writeup/WRITEUP.md`、Project Links 填 repo 網址、submit**（只有使用者能按，每隊一次）（日誌（一百零七）～（一百一十一））。
+6. **12/17 起 凍結與最終執行**：harness 凍結於 `1995ac8`。release 複本在 WSL `~/projects/entry-final`（branch `release`），EXP-083 用它跑最終 29 題並匯出 `artifacts/`。**`serve.py`、`taskbridge.py`、`requirements.txt`、`submission.yaml` 不再改；要改就得重跑 29 題。** 提交用的 commit＝凍結版＋`artifacts/`，只在 release 上做；main 照常更新文件（kit 只把 README／LICENSE／CHANGELOG 當文件，改其他檔會有「harness changed」警告）。EXP-083 已完成（12-19 16:04）：29 題 0.0717，`artifacts/` 29/29 可用；artifacts 已提交於 release `d307628`；EXP-084 在乾淨 clone 上完成 P8-02／03／04／06（`kit check` ready to submit、離線重評 0.0733）。P7-05 秘密掃描與 P8-07 tag／checksum／release note 完成（[docs/RELEASE.md](docs/RELEASE.md)）。P8-08 Writeup 英文草稿已完成（[docs/writeup/WRITEUP.md](docs/writeup/WRITEUP.md)，1,744 字；圖在 `docs/writeup/figures/`，已經 reviewer 審過並修正）。2026-12-20 經使用者同意已推到公開 repo `zivkao/kaggle-agent-harness-physical-engineering`：`release` 與 tag `submission-exp083` 都指向 `d307628`，main 也已推上；Writeup 的 clone 網址已填。**2026-12-20 Kaggle Writeup 已 submit**（使用者按下；頁面顯示「Submitted!」，截止前可撤回／修改／重送）；GitHub main 的 README 改成英文版（`6037498`）（日誌（一百零七）～（一百一十二））。之後不需要再做任何事；若要改 Writeup，截止前在 Kaggle 編輯即可，release `d307628` 不動。
 
 排程依據：日誌（七十）。
 
@@ -42,10 +42,10 @@
 - 後面的修正輪改壞交付檔（日誌（六十五）④）：EXP-048 mep-routing 再次發生，已以「保留最佳版本」處理（日誌（八十一））；EXP-049 seismic 回滾正確，mep 暴露排名漏洞已修（日誌（八十二））；EXP-050 修正版回滾正確（日誌（八十三））——已解決。
 - gate 的同一 FAIL 行（非 FAIL FORMAT）送滿兩次後修正迴圈提早結束，剩餘時間沒用到（EXP-051、052）：**已處理**——改跑唯讀審查輪（最多 2 次），EXP-058/059 驗證：heat-rejection 0→0.064（審查找到 4＋9 個新缺口），其餘無退步（日誌（八十九））。
 - serve 斷線後評測端空等到時限（EXP-054 engineers）：relay 是連線發起端，兩端 websocket 都 `ping_interval=None`，TCP 半斷時 relay 收不到關閉、只能等到 21600 s；harness 端無法重連或通知 → **記為已知風險、不改程式**（日誌（八十八）④）。觸發點是同時段本機模型呼叫停住＋連線中斷，疑似 WSL 網路短暫中斷。
-- 最終 artifacts 的本機→目標模型轉換點（日誌（二十八）⑧、R-014）：待決策。
+- 最終 artifacts 的本機→目標模型轉換點（日誌（二十八）⑧、R-014）：**已定**——最終 `artifacts/` 由本機 Gemma 4 26B（Q4_K_M）產生、宣告 `google-cloud/gemma-4-26b`，Writeup 第 0 節已註明（Kaggle Overview 允許）；不付費用 Vertex 重產。殘留風險見 R-014。
 - quick 線暫停中（ADR-010）；DEF-002 的 live 重測排在 quick 復活時。
 - **P7 已知洞：2026-12-20 使用者決定維持凍結、不修**（日誌（一百一十））。觸發機率極低（官方 LiteLLM proxy 會整形回應，整場期望 <1 題）；最小修補 (A) 回應形狀檢查＋接 `ValueError`、(B) tool call 正規化留作賽後改進。
-- Kaggle 身分驗證（P0-01、R-001）：2026-12-17 完成（手機已驗證；比賽已加入，Writeup 草稿已建立，**不要提前提交**，每隊只能交一次）。
+- Kaggle 身分驗證（P0-01、R-001）：2026-12-17 完成（手機已驗證）；Writeup 已於 2026-12-20 submit（日誌（一百一十二））。
 
 ### 環境
 
@@ -72,7 +72,7 @@
 | P5 完整 Dev Set/回歸 | 12/14–12/20（分析項 12/06 起） | DONE | 6/6 | P5-01～06 完成（12/10）；環境題 5 題已補跑（EXP-078） |
 | P6 最佳化/模型選擇 | 12/21–12/27 | BACKLOG | 0/5 | — |
 | P7 壓力/可靠度/安全 | 12/28–12/31 | IN PROGRESS | 3/6 | — |
-| P8 凍結/驗收/提交 | 01/01–01/05（截止 01/05 23:59 UTC＝台灣 01/06 07:59） | IN PROGRESS | 7/8 | 提交＝Kaggle Writeup＋GitHub commit SHA（日誌（二十八）） |
+| P8 凍結/驗收/提交 | 01/01–01/05（截止 01/05 23:59 UTC＝台灣 01/06 07:59） | **DONE** | 8/8 | 2026-12-20 Kaggle Writeup 已 submit，commit `d307628`（日誌（一百一十二）） |
 
 狀態值：`BACKLOG / READY / IN_PROGRESS / VERIFYING / DONE / BLOCKED / DEFERRED / DROPPED`
 
@@ -205,10 +205,10 @@
 - [x] `P8-04` final 29-task artifacts 與 offline regrade（EXP-083 artifacts 已提交於 release `d307628`；EXP-084 `eval/run.py --artifacts` 29 題全部可評，0.0733 vs 跑題時 0.0717，25 題相同、4 題為本機 judge 雜訊；日誌（一百零八））。
 - [x] `P8-05` `kit artifacts` 通過（2026-12-19：29/29 可用、124 MiB；唯一警告是 permission-to-operate 的 `final_message.md` 為空，日誌（一百零七））。
 - [x] `P8-06` `kit check` 顯示 `ready to submit`（2026-12-19，乾淨 clone `d307628`）。
-- [x] `P8-07` final commit/tag/checksum/release note（2026-12-20：本機 annotated tag `submission-exp083`→`d307628`；checksum 與說明見 [docs/RELEASE.md](docs/RELEASE.md)；尚未 push）。
-- [ ] `P8-08` Kaggle Writeup 提交成功並確認狀態（≤2,000 字、頂端 40 字元 SHA、Project Links 放 repo、封面圖＋架構圖／score-vs-cost 圖／29 題失敗分解圖、註明本機模型與 judge；repo 私有則裝 `ple-submission` App 並於賽末公開）。
+- [x] `P8-07` final commit/tag/checksum/release note（2026-12-20：本機 annotated tag `submission-exp083`→`d307628`；checksum 與說明見 [docs/RELEASE.md](docs/RELEASE.md)；2026-12-20 已推上公開 repo）。
+- [x] `P8-08` Kaggle Writeup 提交成功並確認狀態（2026-12-20：1,658 words、頂端 40 字元 SHA、Project Links 放 repo、封面＋Media gallery 4 張圖、第 0 節註明本機模型與 judge；repo 公開；Kaggle 頁面顯示「Submitted!」；日誌（一百一十二））。
 
-驗證證據：待補。
+驗證證據：見 §11 與日誌（一百零七）～（一百一十二）。
 
 ---
 
@@ -317,22 +317,20 @@ Failure taxonomy：`BOOT / PROTOCOL / MODEL / TOOL / MCP / FILE / FORMAT / CALCU
 
 ## 11. Final submission record
 
-提交前填寫：
-
-- Competition rules checked at：
-- Official deadline checked at：
-- Final commit：
-- Final tag：
-- Repository checksum：
-- Model API：
-- Dataset commit：
-- Artifact manifest digest：
-- `kit artifacts` result：
-- `kit check` result：
-- Offline regrade result：
-- Submission timestamp：
-- Kaggle submission/entry ID：
-- Final leaderboard result：
+- Competition rules checked at：官方 `docs/rules.md`（`google-research/ple` `8320f04`）與 Kaggle Overview（2026-11-22，日誌（二十六）、（二十八））
+- Official deadline checked at：2027-01-05 23:59 UTC（台灣 01/06 07:59），Kaggle Writeup 頁面 2026-12-20 再確認
+- Final commit：`d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe`（branch `release`，harness 凍結於 `1995ac8`）
+- Final tag：`submission-exp083`（annotated）
+- Repository checksum：`git archive --format=tar d307628` SHA-256 `90d9f877…fa43e`（全文見 [docs/RELEASE.md](docs/RELEASE.md)）
+- Model API：`google-cloud/gemma-4-26b`（artifacts 由本機 Gemma 4 26B A4B Q4_K_M 產生，Writeup 已註明）
+- Dataset commit：dev-set digest `85ad6d96…c01a48`（`artifacts/manifest.json`）
+- Artifact manifest digest：`artifacts/manifest.json` SHA-256 `374ca169…d3be`；harness digest `a4cbc929…ab051f66`
+- `kit artifacts` result：29/29 可用、124 MiB；唯一警告 permission-to-operate 的 `final_message.md` 為空
+- `kit check` result：ready to submit（乾淨 clone，EXP-084）
+- Offline regrade result：29/29 可評，0.0733（跑題時 0.0717）
+- Submission timestamp：2026-12-20（使用者在 Kaggle 按 Submit）
+- Kaggle submission/entry ID：Writeup `new-writeup-1795329643699`（https://www.kaggle.com/competitions/physical-engineerings-last-exam/writeups/new-writeup-1795329643699）
+- Final leaderboard result：待公布（Stage 1 01/19、Stage 2 01/26）
 
 ---
 
