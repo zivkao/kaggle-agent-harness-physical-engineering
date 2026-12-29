@@ -13,8 +13,16 @@
 # limitations under the License.
 
 name: plan-verify
-model_api: google-cloud/gemma-4-26b
+# artifacts/ came from a local Gemma 4 26B A4B (Q4_K_M) run of this harness at
+# d307628; only model_api and env changed since (see the Writeup, section 0).
+model_api: google-cloud/gemini-4-neon
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  # Neon's highest level; serve.py would otherwise send "high"
+  REASONING_EFFORT: "xhigh"
+  # the window the 29 dev tasks ran with. Neon's own is 1M, and a conversation
+  # that fills it could pass the 100M-token cap per task
+  CONTEXT_TOKENS: "131072"
