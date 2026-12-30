@@ -5,8 +5,8 @@
 
 | 項目 | 現況 |
 |---|---|
-| 最後更新 | 2026-12-20 |
-| 階段 | **已提交**：2026-12-20 Kaggle Writeup submit，entry commit `d307628`（P8 DONE）；harness 凍結，等 Stage 1 結果（01/19） |
+| 最後更新 | 2026-12-30 |
+| 階段 | **已提交**：2026-12-20 Kaggle Writeup submit，entry commit `d307628`（P8 DONE）。**2026-12-30 改宣告 Neon**：新 commit `424e7c9`（branch `release-neon`）；Kaggle 要由使用者更新並重新 Submit 才生效，截止 01/06 07:59（日誌（一百一十三）） |
 | 階段任務 | 46/57 勾選（P0 9/9、P1 7/7、P2 6/6、P3 3/5（03/04 延後）、P4 4/5（03 延後）、P5 6/6、P6 0/5、P7 3/6、P8 8/8；明細 §3） |
 | 最近全量 | **EXP-083 最終執行**（12/17–19，凍結版 `1995ac8`）：29 題 **0.0717** vs EXP-070＋078 0.0672；可比 24 題 0.0631 vs 0.0654；permission-to-operate 以 256K judge 重評補分；`artifacts/` 29/29 可用（日誌（一百零七）） |
 | 最近單題 | EXP-046（12/01）：seismic 0.0346、roof-deck 0.0082，皆該題最高；IFC 兩題仍 0 |
@@ -321,6 +321,7 @@ Failure taxonomy：`BOOT / PROTOCOL / MODEL / TOOL / MCP / FILE / FORMAT / CALCU
 - Official deadline checked at：2027-01-05 23:59 UTC（台灣 01/06 07:59），Kaggle Writeup 頁面 2026-12-20 再確認
 - Final commit：`d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe`（branch `release`，harness 凍結於 `1995ac8`）
 - Final tag：`submission-exp083`（annotated）
+- **換 Neon 版（2026-12-30，待 Kaggle 重新 Submit）**：commit `424e7c9feb0785fadade552c60d21c7f5c3878d7`（branch `release-neon`、tag `submission-neon`），`google-cloud/gemini-4-neon`；與 `d307628` 只差 `submission.yaml`（日誌（一百一十三））
 - Repository checksum：`git archive --format=tar d307628` SHA-256 `90d9f877…fa43e`（全文見 [docs/RELEASE.md](docs/RELEASE.md)）
 - Model API：`google-cloud/gemma-4-26b`（artifacts 由本機 Gemma 4 26B A4B Q4_K_M 產生，Writeup 已註明）
 - Dataset commit：dev-set digest `85ad6d96…c01a48`（`artifacts/manifest.json`）

@@ -1,4 +1,4 @@
-Commit: `d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe`
+Commit: `424e7c9feb0785fadade552c60d21c7f5c3878d7`
 
 # PLE Solo Harness: plan, work, check with scripts, fix within a budget
 
@@ -7,8 +7,8 @@ Commit: `d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe`
 On the 29 dev tasks, the frozen harness:
 
 - delivered all 29, and every task ended with a `done` frame;
-- recovered from every HTTP 400 (5 context overflows), lost no call and hit no time limit;
-- scored a local dev mean of **0.0717**, with 20 tasks above 0.
+- recovered from every HTTP 400 (5 context overflows), lost no call and finished inside the time limit;
+- scored a local dev mean of **0.0717**, with 20 tasks above 0. Seven stock harnesses score 0.007–0.053 with the same model, under a different judge (section 4).
 
 On 7 core tasks (one run per budget), extra compute past about 30 minutes per task bought no visible score.
 
@@ -18,10 +18,11 @@ On 7 core tasks (one run per budget), extra compute past about 30 minutes per ta
   - a 131,072-token context, flash attention and a q8_0 KV cache;
   - temperature 1.0;
   - a LiteLLM proxy in front of it, on one Windows workstation (WSL2 Ubuntu, Docker).
-- **Declared model:** `submission.yaml` declares `model_api: google-cloud/gemma-4-26b`, the same model. Only the endpoint differs; the harness code is the one that produced `artifacts/`.
+- **Declared model for Stage 2:** `google-cloud/gemini-4-neon`, **not** the model behind `artifacts/`. Those came from local Gemma at commit `d307628`. The submitted commit changes only `submission.yaml`: the model, `xhigh` effort and a pinned 131,072-token window. Every mean I report for this harness is from a local open model.
 - **Judge, local:** the same Gemma 4 26B at temperature 1.0, through `JUDGE_MODEL`. The judge prompt for `permission-to-operate-memo` (213K tokens) overflows 128K, so that task was graded with the same weights at a 262,144-token context.
 - **Judge noise:** a full offline regrade of the committed `artifacts/` (`eval/run.py --artifacts`) gave 0.0733 against 0.0717. 25 tasks were identical. 4 rubric tasks moved by up to 0.16 on byte-identical submissions. Treat any one task's local score as ±0.1.
-- **Paid APIs:** none. All development ran on local open models.
+- **Neon trial (2026-12-29):** `kit check` passed on the real model. One dev task, `emergency-spillway-check`, cut to 20 minutes, scored **0**: Neon was still working and had written no deliverable. The cap makes that unfair, but it is my only Neon score.
+- **Paid APIs:** only that trial, about $5.40. All development ran on local open models.
 
 ## 1. Architecture
 
@@ -98,7 +99,7 @@ I classified every zero from the grader's own output files (`metrics.json`, `gra
 What I take from this:
 
 1. **Judge tasks carry the score; scripted tasks set the floor.** A mostly right memo earns partial credit. In a scripted task, one unreadable file or failed gate zeroes everything. Those tasks are mostly geometry and optimisation.
-2. **The harness can still pick the wrong "best".** In MEP routing the harness's own check flagged `SYNTAX: line 24` in `solution.py`. The final check then rolled back to the round with the fewest gaps, which still held that error, and the grader could not run it. A file that won't run should outrank a schema gap. That is a weighting fix I found too late to ship after the freeze.
+2. **The harness can still pick the wrong "best".** In MEP routing the harness's own check flagged `SYNTAX: line 24` in `solution.py`. The final check then rolled back to the round with the fewest gaps, which still held that error, and the grader could not run it. A file that won't run should outrank a schema gap. I found this too late to ship.
 3. **A model's self-check is not a check.** Moving checks into code that opens the files removed the "PASS over nothing" failures. Yet code checks only see form: after the blank-file check sent gpt-oss's empty takeoff back, it filled the table with `UNKNOWN`/0 and still scored 0 (EXP-082).
 4. **Local scores are noisy.** One rubric task moved 0.16 on the same submission. Repeat runs of a task differ by up to 0.1. So I judged a change by the 29-task mean, and by whether the failure type it targeted disappeared, not by single-task scores.
 
@@ -106,13 +107,30 @@ What I take from this:
 
 ![cross model](figures/cross_model.png)
 
-EXP-080 ran **gpt-oss-20b** (MXFP4, local, 131K context) on all 29 dev tasks. The only switches were `model_api` and the base URL. The judge was the same local Gemma. Its commit, `7181cab`, is the submitted loop minus the blank-file check that this run motivated. The Gemma side is EXP-083 on the submitted commit.
+EXP-080 ran **gpt-oss-20b** (MXFP4, local, 131K context) on all 29 dev tasks. The only switches were `model_api` and the base URL. The judge was the same local Gemma. Its commit, `7181cab`, is the submitted loop minus the blank-file check that this run motivated. The Gemma side is EXP-083.
 
 - **Score.** On the 26 tasks graded under both models, the mean was **0.0573 vs 0.0639** (90% of Gemma). gpt-oss scored higher on 6, lower on 10, and equal on 10. On `pre-application-capacity-response` it reached 0.359, against 0.103.
 - **Cost.** On the 27 tasks it ran, it used 21.9 task-hours and 161M input tokens, against 34.1 h and 257M for Gemma.
 - **Errors.** None at the call level.
 
 The loop transfers across model families. What changes with the model is how much the mechanical checks must catch.
+
+**Same model, other harnesses.** The PLE leaderboard (dev set, read 2026-12-29) lists Gemma 4 26B on the same 29 tasks:
+
+| Harness | Dev mean |
+|---|---:|
+| **This harness** (1 run, local Gemma judge) | **0.072** |
+| openhands | 0.053 |
+| agy | 0.052 |
+| opencode | 0.040 |
+| claude-code | 0.035 |
+| pi | 0.033 |
+| hermes | 0.029 |
+| codex | 0.007 |
+
+The leaderboard averages three runs judged by Claude Opus 5.5; mine is one run judged by local Gemma, so the gap is suggestive, not proven.
+
+**Why Neon for Stage 2.** On that leaderboard the model moves the score far more than the harness: Neon scores 0.450–0.525 on the hidden tasks across the seven, Gemma 0.007–0.045.
 
 ## 5. Efficiency and scaling
 
@@ -128,8 +146,7 @@ EXP-081 ran the 7 core dev tasks under four time budgets, one run each, at `4a5b
 | No cap | 0.057 | 29.4M |
 
 - **The plateau.** It sits at about 30 minutes: going from 30 minutes to no cap spends 2.4× the tokens for no gain.
-- **Noise.** An earlier no-cap run on older code scored 0.096 with 23.9M tokens (EXP-074). I read this as "no visible gain past 30 minutes" (n=1), not "more time hurts".
-- **Budgets.** Every run finished under its cap. The 15- and 30-minute caps did constrain some runs.
+- **Noise.** An earlier no-cap run on older code scored 0.096 with 23.9M tokens (EXP-074). I read this as no visible gain (n=1), not harm.
 
 Across harness versions on all 29 tasks:
 
@@ -139,7 +156,7 @@ Across harness versions on all 29 tasks:
 | EXP-070+078 | 230.7M | 37.3 | 0.0672 |
 | EXP-083 | 263.1M | 34.7 | 0.0717 |
 
-That is about 2.7× the tokens for +0.004. Most of those tokens went to reliability (every task delivers and ends cleanly), not to score.
+That is about 2.7× the tokens for +0.004. Most of those tokens bought reliability, not score.
 
 Final-run cost (EXP-083):
 
@@ -147,19 +164,21 @@ Final-run cost (EXP-083):
 - 95% of input tokens served from the prompt cache;
 - 6.33M output tokens.
 
-For score × cost, the cheap levers are the phase shares (`PLAN_SHARE`, `CHECK_SHARE`, `FIX_ROUND_SHARE`) and early stopping. A 30-minute cap would roughly halve cost on these 7 tasks. I kept the full budget because hidden tasks may need it.
+For score × cost, the cheap levers are the phase shares (`PLAN_SHARE`, `CHECK_SHARE`, `FIX_ROUND_SHARE`) and early stopping. A 30-minute cap would roughly halve cost on these 7 tasks. I kept the full budget because hidden tasks may need it. The heaviest dev task used 29.4M tokens, under the 100M cap; the pinned window keeps Neon's 1M context from inflating that.
 
 ## 6. Limitations
 
+- The harness has no full run on its declared model, and its checks were tuned on small models' failures.
+- In the Neon trial, both wrap-up calls came back empty (cause unconfirmed). In the final Gemma run, 6 of 29 tasks reached a wrap-up, all long ones, so long Neon tasks may lose a step's answer.
 - Most comparisons are single local runs at temperature 1.0, graded by a local judge, not the official one.
-- IFC routing and site-model tasks stayed at or near 0 throughout. The checks catch broken files but cannot teach the model to route.
+- IFC routing and site-model tasks stayed at or near 0 throughout.
 - `kit check` warns that `permission-to-operate-memo` has an empty `final_message.md`. Its deliverable is present and graded.
-- Four tasks' `wiki_dump.sql` contain an RSA key that the task's own Wiki.js container generated. They are kept byte-for-byte, because editing them would break the artifacts manifest.
+- Four tasks' `wiki_dump.sql` contain an RSA key that the task's own Wiki.js container generated. Editing them would break the artifacts manifest.
 
 ## 7. Reproduce
 
 ```
-git clone https://github.com/zivkao/kaggle-agent-harness-physical-engineering entry && git -C entry checkout d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe
+git clone https://github.com/zivkao/kaggle-agent-harness-physical-engineering entry && git -C entry checkout 424e7c9feb0785fadade552c60d21c7f5c3878d7
 uv run python -m kit check ../entry --env-file ../local.env --rebuild
 uv run python eval/run.py --artifacts ../entry --env-file ../local.env
 ```

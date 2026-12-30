@@ -6,19 +6,21 @@ An agent harness for the Kaggle hackathon [Google - Agent Harness on Physical-En
 
 | Item | Value |
 |---|---|
-| Submitted commit | `d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe` |
-| Branch / tag | [`release`](https://github.com/zivkao/kaggle-agent-harness-physical-engineering/tree/release) / `submission-exp083` |
-| Declared model | `google-cloud/gemma-4-26b` (`submission.yaml`) |
+| Submission commit | `424e7c9feb0785fadade552c60d21c7f5c3878d7` |
+| Branch / tag | [`release-neon`](https://github.com/zivkao/kaggle-agent-harness-physical-engineering/tree/release-neon) / `submission-neon` |
+| Declared model | `google-cloud/gemini-4-neon` (`submission.yaml`) |
+| Model behind `artifacts/` | local Gemma 4 26B, at `d307628` (branch `release`, tag `submission-exp083`) |
 | Contents | harness frozen at `1995ac8`, plus `artifacts/` from the final 29-task dev run (EXP-083) |
 
-`main` holds the same harness plus later documentation. Use the `release` branch or the tag to reproduce the submission. Checksums and verification are in [docs/RELEASE.md](docs/RELEASE.md).
+The submission commit changes only `submission.yaml` since `d307628`: the declared model, its reasoning effort and a pinned context window. `main` holds the same harness plus later documentation, with the development `submission.yaml`. Use the `release-neon` branch or its tag to reproduce the submission. Checksums and verification are in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Results on the 29 public dev tasks
 
 - All 29 tasks delivered their outputs, and every run ended with a `done` frame.
 - Local dev mean **0.0717**, with 20 tasks above 0. An offline regrade of the committed `artifacts/` gave 0.0733.
 - Scores come from a local Gemma 4 26B judge at temperature 1.0, not the official grader. Treat any one task's score as ±0.1.
-- No paid APIs: all development ran on local open models (llama.cpp `llama-server` behind a LiteLLM proxy).
+- These scores come from local Gemma 4 26B, not from the declared model. The only Neon runs are a passing `kit check` and one dev task cut to 20 minutes, which wrote no deliverable and scored 0.
+- Apart from that Neon trial (about $5.40), all development ran on local open models (llama.cpp `llama-server` behind a LiteLLM proxy).
 
 The full write-up, with failure analysis, cross-model results (gpt-oss-20b) and a compute budget sweep, is [docs/writeup/WRITEUP.md](docs/writeup/WRITEUP.md).
 
@@ -43,7 +45,7 @@ Every model call has a timeout with resend, a forced wrap-up when time runs out,
 | `serve.py` | The harness: phases, checks, fix rounds, snapshots |
 | `taskbridge.py` | Task bridge from the official `plan-verify` starter |
 | `submission.yaml`, `requirements.txt` | Build and serve config read by the competition kit |
-| `artifacts/` | Final dev-run outputs (on `release` only) |
+| `artifacts/` | Final dev-run outputs (on `release` and `release-neon` only) |
 | `tests/` | Mock contract tests and the fault / injection suite (`p7_mock_test.py`) |
 | `docs/EXPERIMENTS.md` | Log of the 84 numbered experiments behind each design choice |
 | `docs/writeup/` | Write-up, figures and per-task CSVs |
@@ -55,7 +57,7 @@ Requires the official competition repo [google-research/ple](https://github.com/
 
 ```bash
 git clone https://github.com/zivkao/kaggle-agent-harness-physical-engineering entry
-git -C entry checkout d307628e8c02f908fc8a0cb8e3abbc7502a5bbbe
+git -C entry checkout 424e7c9feb0785fadade552c60d21c7f5c3878d7
 cd ple    # the official repo, next to entry/
 uv run python -m kit check ../entry --env-file ../local.env --rebuild
 uv run python eval/run.py --artifacts ../entry --env-file ../local.env
